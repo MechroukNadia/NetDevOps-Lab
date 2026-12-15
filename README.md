@@ -1,52 +1,60 @@
 # NetDevOps Lab
 
-**Comment vérifier qu’un changement réseau laisse l’intranet accessible aux salariés et interdit aux invités ?**
+## Automatisation, sécurisation et supervision d’une infrastructure réseau multisite
 
-Ce laboratoire reproduira le réseau de deux sites avec des conteneurs Linux. Une modification de routage sera revue dans Git, testée avant déploiement, puis vérifiée depuis un poste utilisateur. Une coupure contrôlée permettra de mesurer la détection et le retour du service.
+Ce projet étudie l’effet d’une modification du routage sur l’accès à un intranet d’entreprise. La maquette relie un site utilisateur à un site hébergeant un serveur web. Les salariés doivent pouvoir consulter l’intranet, tandis que les invités doivent rester exclus de ce service, y compris après une modification de la configuration réseau.
 
-**État du projet · Jour 1** — Conception et diagnostic du poste. Les schémas décrivent la cible. Aucun réseau ni service de supervision n’est encore déployé. Le premier outil exécutable contrôle le plan d’adressage hors ligne.
+L’étude repose sur la comparaison de trois observations avant et après chaque modification : les routes apprises par les routeurs, les décisions de filtrage et les réponses HTTP obtenues depuis les postes clients. Cette comparaison permet notamment de distinguer un refus d’accès prévu par la politique de sécurité d’une perte de connectivité entre les sites.
 
-[Commencer le Jour 1](docs/jour-01.md) · [Architecture et choix techniques](docs/architecture.md) · [Plan IPv4](design/adressage.csv) · [Planning et tests](docs/parcours.md)
+## Architecture proposée
 
-## Le réseau à construire
+La maquette repose sur des conteneurs Linux orchestrés par Containerlab. Sur le premier site, le commutateur SW1 sépare les salariés et les invités en deux VLAN. Une liaison 802.1Q transporte le trafic des deux VLAN vers le routeur R1, chargé du filtrage avec nftables. Sur le second site, R2 dessert le réseau de l’intranet.
 
 ```mermaid
 flowchart TD
-    U["PC salarié · VLAN 10"] --> SW["SW1 · pont Linux"]
-    G["PC invité · VLAN 20"] --> SW
-    SW -->|"Trunk 802.1Q"| R1["R1 · site utilisateurs"]
-    R1 <-->|"OSPF · aire 0"| R2["R2 · site serveurs"]
-    R2 --> WEB["WEB1 · intranet Linux"]
-    P["Prometheus"] -.->|"Lit les mesures de la sonde"| U
-    D["Grafana"] -->|"Interroge"| P
-    P -->|"Alertes"| A["Alertmanager"]
+    PC1["PC1 · Salariés · VLAN 10"] --- SW["SW1 · Pont Linux"]
+    PC2["PC2 · Invités · VLAN 20"] --- SW
+    SW ---|"802.1Q · VLAN 10 et 20"| R1["R1 · Site utilisateurs"]
+    R1 ---|"OSPF · Aire 0 · 10.42.0.0/30"| R2["R2 · Site serveurs"]
+    R2 --- WEB["WEB1 · Intranet · 10.42.30.10"]
 ```
 
-Le chemin en pointillés sert à collecter les résultats. La requête HTTP de la sonde passe par SW1, R1 et R2. C’est cette séparation qui rend le test de panne utile.
+Les deux routeurs échangeront les préfixes des réseaux locaux au moyen d’OSPF, mis en œuvre avec FRRouting. La topologie initiale comporte une seule liaison intersite. Sa coupure permettra donc d’étudier la détection d’une interruption de service et le délai de rétablissement après restauration de la liaison.
 
-## Démonstration visée
+## Méthode expérimentale
 
-| Action | Preuve recherchée |
+Les configurations seront générées à partir de modèles Jinja2 et versionnées avec Git. Après validation des fichiers par GitHub Actions, Ansible appliquera les configurations dans le laboratoire local. Des scripts Python utilisant Netmiko relèveront l’état du voisinage OSPF et les routes apprises avant et après chaque intervention.
+
+| Test prévu | Critère de validation |
 | --- | --- |
-| Vérifier le routage | Les deux voisins OSPF sont en état FULL et chaque site apprend les réseaux distants. |
-| Tester les droits | Le salarié obtient HTTP 200. L’invité atteint sa passerelle mais n’accède pas à l’intranet. Le compteur de filtrage augmente. |
-| Modifier une configuration | Le diff est relu. Le second passage Ansible ne change rien. |
-| Interrompre le transit | La sonde reste joignable, le test HTTP échoue, puis l’alerte arrive dans Alertmanager. |
-| Restaurer | Une version connue rétablit les routes, les droits et le service. Les délais sont mesurés. |
+| Routage intersite | L’adjacence OSPF atteint l’état `FULL`. R1 apprend le réseau des serveurs et R2 apprend les deux réseaux utilisateurs. |
+| Accès des salariés | Une requête HTTP émise depuis PC1 vers WEB1 reçoit le code `200`. |
+| Isolation des invités | PC2 atteint sa passerelle. Sa tentative d’accès à WEB1 incrémente le compteur de la règle de refus sur R1. |
+| Idempotence du déploiement | Une seconde exécution d’Ansible avec les mêmes paramètres ne modifie aucune configuration. |
+| Interruption et reprise du service | Les horodatages de la coupure, de l’alerte, de la restauration de la liaison et de la première réponse HTTP réussie permettent de calculer les délais de détection et de reprise. |
 
-## Contrôle local disponible
+Pour le dernier test, Blackbox Exporter émettra des requêtes HTTP depuis le réseau des salariés. Prometheus collectera les mesures par un réseau de gestion indépendant de la liaison intersite. La sonde restera ainsi accessible pendant la panne. Grafana présentera l’évolution de la disponibilité du service et Alertmanager transmettra les alertes.
 
-Depuis la racine du projet, dans Ubuntu avec Python 3, la commande suivante vérifie les adresses de la maquette. Elle ne contacte aucun équipement.
+## État d’avancement
+
+La topologie et le [plan d’adressage IPv4](design/adressage.csv) sont définis. Le [script de validation](tools/check_plan.py) vérifie hors ligne l’absence de chevauchement entre les sous-réseaux, l’appartenance des adresses à leur préfixe et l’unicité des adresses et des couples équipement-interface.
+
+Exécution depuis la racine du dépôt avec Python 3 :
 
 ```bash
 python3 tools/check_plan.py
 ```
 
-Résultat attendu — `OK : 5 réseaux distincts, 11 adresses utilisables et uniques.` Ce contrôle ne connaît pas les routes du PC, d’un VPN ou de Docker.
+Résultat obtenu sur le plan d’adressage actuel :
 
-## Règles du projet
+```text
+OK : 5 réseaux distincts, 11 adresses utilisables et uniques.
+```
 
-- GitHub Actions validera du code et des exemples fictifs sur un environnement hébergé. Le déploiement sera lancé localement sur une révision validée.
-- Aucun accès entrant depuis Internet. Les interfaces web resteront sur la boucle locale. Les clés privées, fichiers de variables locales, captures et sauvegardes brutes restent hors du dépôt.
-- La version publique contiendra des modèles, des configurations d’exemple relues et des résultats expurgés. Le fichier `.gitignore` réduit les ajouts accidentels. Il ne détecte pas les secrets et ne retire rien de l’historique.
-- Aucun résultat de performance ne sera annoncé avant mesure.
+Ce contrôle porte uniquement sur la cohérence du fichier CSV. Le déploiement de la maquette et les mesures de disponibilité restent à réaliser.
+
+## Documentation
+
+- [Architecture et choix techniques](docs/architecture.md)
+- [Préparation de l’environnement](docs/jour-01.md)
+- [Étapes de réalisation et critères de validation](docs/parcours.md)
