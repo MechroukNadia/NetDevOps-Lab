@@ -1,0 +1,37 @@
+# Identité, accès et variables locales
+.env
+.env.*
+!.env.example
+.ssh/
+*.pem
+*.key
+*.p12
+*.pfx
+id_*
+*.pub
+known_hosts*
+secrets/
+private/
+*.vault
+.vault*
+*.local.*
+# État généré par le laboratoire, sauvegardes et mesures
+clab-*/
+backups/
+artifacts/
+generated/
+captures/
+*.pcap*
+*.log
+*.sav
+*.retry
+prometheus-data/
+grafana-data/
+# Environnements de développement
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.pyc
+.vscode/
+.DS_Store
