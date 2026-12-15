@@ -1,0 +1,41 @@
+# Parcours en dix séances
+
+[Accueil](../README.md) · [Séance en cours](jour-01.md)
+
+Le calendrier est indicatif. Chaque séance se termine par une preuve et un point de validation. Les durées incluent une prise en main mais excluent les téléchargements longs et les problèmes de compatibilité.
+
+| Jour | Travail prévu | Critère de validation | Durée indicative |
+| --- | --- | --- | --- |
+| 1 | Comprendre les flux, diagnostiquer le PC puis préparer Ubuntu, Git, Python, Docker, Compose et Containerlab. | Versions relevées, moteur accessible, prérequis réseau vérifiés. | 2 à 4 h |
+| 2 | Décrire les nœuds et les liens en YAML. Configurer les adresses, le pont, les VLAN et OSPF. | Voisins FULL, routes aller et retour apprises et trafic testé depuis PC1. | 4 à 6 h |
+| 3 | Restreindre SSH et le trafic entre réseaux, vérifier les règles et les chemins de gestion. | Les flux permis et refusés sont prouvés séparément. | 3 à 4 h |
+| 4 | Utiliser Python et Netmiko pour collecter les voisins et appliquer un changement réversible. | Rapport par routeur, cas d’échec explicite, restauration de la valeur initiale. | 3 à 5 h |
+| 5 | Définir les variables YAML, rendre les configurations avec Jinja2, appliquer par Ansible. | Diff relu et deuxième exécution sans modification. | 4 à 6 h |
+| 6 | Sauvegarder localement, expurger les exemples et versionner. | Restauration réelle d’un élément modifié, vérifiée depuis le réseau. | 2 à 3 h |
+| 7 | Préparer GitHub Actions, tester le code, le plan, YAML, les modèles et les playbooks. Documenter l’application locale. | Une erreur volontaire dans un jeu de test est détectée. La version corrigée passe. Aucune connexion au lab. | 3 à 4 h |
+| 8 | Démarrer Prometheus et les sondes avec Docker Compose. | Collecte disponible, TCP de gestion et HTTP utilisateur testés séparément. | 3 à 5 h |
+| 9 | Créer le tableau Grafana, les règles Prometheus et la réception dans Alertmanager. Simuler et corriger une panne. | Historique avant, pendant et après, horodatage de la détection puis du retour du service. | 4 à 6 h |
+| 10 | Reconstruire depuis une copie propre, relire la documentation et préparer la publication. | README reproductible, schéma, captures nettoyées, démonstration, pitch, deux versions CV, texte LinkedIn et questions corrigées. | 3 à 5 h |
+
+## Si le temps manque
+
+**Démonstration minimale** — Deux routeurs en aire 0, un client et un serveur HTTP, deux réseaux locaux et le transit. Tester SSH par clé, un flux autorisé et un refus contrôlé. Automatiser une lecture avec Python et une modification avec Ansible. Sauvegarder avant le changement. Valider hors ligne dans GitHub Actions, déployer localement et montrer une panne HTTP détectée puis résolue.
+
+**Cible sur dix jours** — Ajouter le pont avec deux vrais VLAN et le poste invité, la modification réversible par Netmiko, le tableau Grafana exportable, les alertes et la documentation complète. Des sous-réseaux seuls ne constituent pas une démonstration de VLAN.
+
+**Extensions** — Troisième routeur et mesure de convergence OSPF, SNMPv3, DNS et DHCP internes, capture Wireshark commentée et scénarios de tests supplémentaires. Ne pas ajouter de cloud payant pour exécuter ce laboratoire.
+
+## Fiche de recette à compléter après les essais
+
+| Test | Action dans la maquette | Attendu | Résultat observé |
+| --- | --- | --- | --- |
+| T01 | Consulter les voisins des deux routeurs et les routes distantes. | FULL, un prochain saut correct dans chaque sens. | À mesurer |
+| T02 | Demander la page depuis PC1. | HTTP 200 et contenu prévu. | À mesurer |
+| T03 | Vérifier la passerelle de PC2 puis demander la même page. | Passerelle joignable, accès refusé, compteur correspondant en hausse. | À mesurer |
+| T04 | Relancer le playbook sans changer les variables. | Aucun changement signalé ni réelle dérive. | À mesurer |
+| T05 | Provoquer une erreur dans une copie de test du plan. | Échec de la validation, aucun déploiement. | À mesurer |
+| T06 | Couper le transit virtuel en conservant la gestion. | Échec HTTP, collecte disponible, alerte après le délai prévu. | À mesurer |
+| T07 | Rétablir le transit et restaurer la configuration validée si nécessaire. | Voisinage FULL, T02 et T03 conformes et alerte résolue. | À mesurer |
+| T08 | Arrêter uniquement la sonde. | La collecte échoue. Cette alerte est distinguée de la panne HTTP. | À mesurer |
+
+Pour chaque essai conserver la révision, l’heure, la commande, la sortie expurgée et la conclusion. Pour T06, le délai de détection est la différence entre le début de la panne et le déclenchement de l’alerte. Pour T07, distinguer la première réponse HTTP correcte de la résolution de l’alerte.
