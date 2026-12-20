@@ -6,9 +6,9 @@ Ce projet étudie l’effet d’une modification du routage sur l’accès à un
 
 L’étude repose sur la comparaison de trois observations avant et après chaque modification : les routes apprises par les routeurs, les décisions de filtrage et les réponses HTTP obtenues depuis les postes clients. Cette comparaison permet notamment de distinguer un refus d’accès prévu par la politique de sécurité d’une perte de connectivité entre les sites.
 
-## Architecture proposée
+## Architecture de la maquette
 
-La maquette repose sur des conteneurs Linux orchestrés par Containerlab. Sur le premier site, le commutateur SW1 sépare les salariés et les invités en deux VLAN. Une liaison 802.1Q transporte le trafic des deux VLAN vers le routeur R1, chargé du filtrage avec nftables. Sur le second site, R2 dessert le réseau de l’intranet.
+La maquette repose sur des conteneurs Linux orchestrés par Containerlab. Sur le premier site, le commutateur SW1 sépare les salariés et les invités en deux VLAN. Une liaison 802.1Q transporte le trafic des deux VLAN vers le routeur R1, sur lequel le filtrage par nftables est prévu. Sur le second site, R2 dessert le réseau de l’intranet.
 
 ```mermaid
 flowchart TD
@@ -35,7 +35,7 @@ Les configurations seront générées à partir de modèles Jinja2 et versionné
 
 Pour le dernier test, Blackbox Exporter émettra des requêtes HTTP depuis le réseau des salariés. Prometheus collectera les mesures par un réseau de gestion indépendant de la liaison intersite. La sonde restera ainsi accessible pendant la panne. Grafana présentera l’évolution de la disponibilité du service et Alertmanager transmettra les alertes.
 
-## État d’avancement
+## Contrôle du plan IPv4
 
 La topologie et le [plan d’adressage IPv4](design/adressage.csv) sont définis. Le [script de validation](tools/check_plan.py) vérifie hors ligne l’absence de chevauchement entre les sous-réseaux, l’appartenance des adresses à leur préfixe et l’unicité des adresses et des couples équipement-interface.
 
@@ -51,7 +51,36 @@ Résultat obtenu sur le plan d’adressage actuel :
 OK : 5 réseaux distincts, 11 adresses utilisables et uniques.
 ```
 
-Ce contrôle porte uniquement sur la cohérence du fichier CSV. Le déploiement de la maquette et les mesures de disponibilité restent à réaliser.
+## Déploiement et validation du routage
+
+La [topologie Containerlab](netdevops.clab.yml) définit six nœuds et cinq liens. Les ports `eth1` et `eth2` de SW1 affectent les trames entrantes aux VLAN 10 et 20. Sur `eth3`, les deux VLAN sont étiquetés. R1 les termine sur `eth1.10` et `eth1.20`. Seul le transit entre R1 et R2 permet de former une adjacence OSPF. Les réseaux locaux sont annoncés sur des interfaces passives.
+
+L’expérience nécessite un hôte Linux isolé, Docker Engine, [Containerlab avec prise en charge du type FRR](https://containerlab.dev/manual/kinds/frr/) (0.80 ou ultérieur) et un noyau compatible avec les ponts Linux et 802.1Q. Vérifier que les préfixes du plan sont libres, notamment `172.28.42.0/24` pour la gestion. Les commandes suivantes s’exécutent depuis la racine du dépôt.
+
+```bash
+python3 tools/check_plan.py
+sudo containerlab deploy -t netdevops.clab.yml
+sudo bash tools/check_lab.sh
+```
+
+Le [script de validation réseau](tools/check_lab.sh) affiche la table VLAN de SW1 et teste les deux passerelles. Il attend ensuite la convergence pendant au plus 60 secondes avant de contrôler l’accès au serveur.
+
+| Contrôle | Observation attendue |
+| --- | --- |
+| T01 · Routage | Chaque routeur voit son voisin en état FULL. R1 apprend le réseau serveur via `10.42.0.2`. R2 apprend les deux réseaux utilisateurs via `10.42.0.1`. |
+| T02 · Service | PC1 emprunte `eth1` via `10.42.10.1` et reçoit le code HTTP 200 avec le contenu `NetDevOps-WEB1`. |
+
+En cas d’échec, les commandes suivantes permettent de distinguer un défaut de segmentation, une absence de voisinage et une route de retour manquante.
+
+```bash
+sudo docker exec clab-netdevops-sw1 bridge vlan show
+sudo docker exec clab-netdevops-r1 vtysh -c 'show ip ospf neighbor'
+sudo docker exec clab-netdevops-r2 vtysh -c 'show ip route ospf'
+```
+
+Pour arrêter et retirer les conteneurs de la maquette après les essais, exécuter `sudo containerlab destroy -t netdevops.clab.yml`.
+
+**Périmètre actuel.** La cohérence du plan IPv4 et des interfaces a été vérifiée hors ligne. Les résultats T01 et T02 restent à mesurer sur la maquette. Cette version utilise l’image FRR standard sans serveur SSH. La séparation en VLAN laisse possible un accès routé de PC2 à WEB1. Le filtrage des invités et la protection des accès d’administration feront l’objet de l’étape suivante.
 
 ## Documentation
 
