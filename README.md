@@ -80,7 +80,15 @@ sudo docker exec clab-netdevops-r2 vtysh -c 'show ip route ospf'
 
 Pour arrêter et retirer les conteneurs de la maquette après les essais, exécuter `sudo containerlab destroy -t netdevops.clab.yml`.
 
-**Périmètre actuel.** La cohérence du plan IPv4 et des interfaces a été vérifiée hors ligne. Les résultats T01 et T02 restent à mesurer sur la maquette. Cette version utilise l’image FRR standard sans serveur SSH. La séparation en VLAN laisse possible un accès routé de PC2 à WEB1. Le filtrage des invités et la protection des accès d’administration feront l’objet de l’étape suivante.
+### Résultats expérimentaux
+
+Le 20 décembre 2026, le [test d’intégration sur GitHub Actions](https://github.com/MechroukNadia/NetDevOps-Lab/actions/runs/50609362907) a validé T01 et T02 sur une machine Ubuntu temporaire. Chaque poste a reçu deux réponses ICMP de sa passerelle sur deux requêtes. Les deux routeurs ont atteint l’état `Full` et les trois routes attendues ont été installées. Depuis PC1, la requête vers `10.42.30.10` est passée par `10.42.10.1` sur `eth1`. WEB1 a répondu `HTTP/1.0 200 OK` avec le texte `NetDevOps-WEB1`.
+
+Le [premier essai](https://github.com/MechroukNadia/NetDevOps-Lab/actions/runs/50609224290) avait validé le routage, mais la connexion TCP au port 80 échouait. L’image Alpine ne fournissait pas la commande BusyBox `httpd`. Le [correctif de WEB1](https://github.com/MechroukNadia/NetDevOps-Lab/commit/3929290c2580345a562b5b4a4e8e853cbdedff39) démarre le serveur HTTP de Python après la configuration du réseau. Ce cas illustre l’intérêt de vérifier le contenu de la réponse en plus des routes.
+
+Une [deuxième exécution réussie](https://github.com/MechroukNadia/NetDevOps-Lab/actions/runs/50609502948) a reproduit ces résultats sur une nouvelle machine. Le [workflow de validation](.github/workflows/network.yml) déploie les six nœuds, exécute les contrôles et détruit la maquette à chaque essai. Il se lance manuellement ou lors d’une modification de la topologie, du plan IPv4, des scripts de contrôle ou du workflow sur `master`.
+
+**Périmètre actuel.** Cette version utilise l’image FRR standard sans serveur SSH. La séparation en VLAN laisse possible un accès routé de PC2 à WEB1. Le filtrage des invités et la protection des accès d’administration feront l’objet de l’étape suivante.
 
 ## Documentation
 
