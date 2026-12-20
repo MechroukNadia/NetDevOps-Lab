@@ -1,0 +1,59 @@
+name: Validation du réseau et de l’intranet
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - netdevops.clab.yml
+      - design/adressage.csv
+      - tools/check_lab.sh
+      - tools/check_plan.py
+      - .github/workflows/network.yml
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Vérifier le plan IPv4 et Docker
+        run: |
+          python3 tools/check_plan.py
+          bash -n tools/check_lab.sh
+          docker version
+
+      - name: Installer Containerlab 0.83.0
+        run: |
+          curl -fsSL --retry 3 https://github.com/srl-labs/containerlab/releases/download/v0.83.0/containerlab_0.83.0_linux_amd64.deb -o /tmp/containerlab.deb
+          echo '679bce04e29f9f96784b6415d04675bb57ab52ffac3a63277f6157ee3635b998  /tmp/containerlab.deb' | sha256sum -c -
+          sudo apt-get install -y /tmp/containerlab.deb
+          containerlab version
+
+      - name: Déployer les six nœuds sur la VM éphémère
+        id: lab
+        run: sudo containerlab deploy -t netdevops.clab.yml
+
+      - name: Tester les VLAN, les routes OSPF et la page de WEB1 depuis PC1
+        run: |
+          bash tools/check_lab.sh
+          docker exec clab-netdevops-pc1 curl --noproxy '*' --interface eth1 -fsSi --max-time 5 http://10.42.30.10/
+
+      - name: Relever les interfaces et le routage
+        if: always() && steps.lab.outcome == 'success'
+        run: |
+          for router in r1 r2; do
+            echo "=== $router ==="
+            docker exec "clab-netdevops-$router" ip addr show
+            docker exec "clab-netdevops-$router" vtysh -c 'show ip ospf neighbor' -c 'show ip route'
+          done
+
+      - name: Retirer la maquette de test
+        if: always() && steps.lab.outcome != 'skipped'
+        run: sudo containerlab destroy -t netdevops.clab.yml --cleanup
