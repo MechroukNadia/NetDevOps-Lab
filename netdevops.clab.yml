@@ -92,14 +92,17 @@ topology:
 
     web1:
       kind: linux
-      image: alpine:3.22
+      image: python:3.13-alpine
       network-mode: none
-      cmd: tail -f /dev/null
+      # L'adresse et les routes sont installées par exec après le câblage.
+      cmd: >-
+        sh -ec 'until test -f /www/index.html; do sleep 1; done;
+        exec python -m http.server 80 --bind 10.42.30.10 --directory /www'
       exec:
         - ip addr add 10.42.30.10/24 dev eth1
         - ip route add 10.42.10.0/24 via 10.42.30.1 dev eth1
         - ip route add 10.42.20.0/24 via 10.42.30.1 dev eth1
-        - sh -ec 'mkdir -p /www && echo NetDevOps-WEB1 > /www/index.html && busybox httpd -p 10.42.30.10:80 -h /www'
+        - sh -ec 'mkdir -p /www && echo NetDevOps-WEB1 > /www/index.html'
 
   links:
     - endpoints: ["pc1:eth1", "sw1:eth1"]
