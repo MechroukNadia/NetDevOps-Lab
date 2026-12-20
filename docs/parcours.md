@@ -1,6 +1,6 @@
 # Parcours en dix séances
 
-[Accueil](../README.md) · [Séance en cours](jour-01.md)
+[Accueil](../README.md) · [Préparation du poste](jour-01.md)
 
 Le calendrier est indicatif. Chaque séance se termine par une preuve et un point de validation. Les durées incluent une prise en main mais excluent les téléchargements longs et les problèmes de compatibilité.
 
@@ -25,12 +25,12 @@ Le calendrier est indicatif. Chaque séance se termine par une preuve et un poin
 
 **Extensions** — Troisième routeur et mesure de convergence OSPF, SNMPv3, DNS et DHCP internes, capture Wireshark commentée et scénarios de tests supplémentaires. Ne pas ajouter de cloud payant pour exécuter ce laboratoire.
 
-## Fiche de recette à compléter après les essais
+## Fiche de recette
 
 | Test | Action dans la maquette | Attendu | Résultat observé |
 | --- | --- | --- | --- |
-| T01 | Consulter les voisins des deux routeurs et les routes distantes. | FULL, un prochain saut correct dans chaque sens. | À mesurer |
-| T02 | Demander la page depuis PC1. | HTTP 200 et contenu prévu. | À mesurer |
+| T01 | Consulter les voisins des deux routeurs et les routes distantes. | FULL, un prochain saut correct dans chaque sens. | Validé le 20/12/2026 · [T01](https://github.com/MechroukNadia/NetDevOps-Lab/actions/runs/50609362907) · Voisinage Full des deux côtés et trois routes OSPF installées. |
+| T02 | Demander la page depuis PC1. | HTTP 200 et contenu prévu. | Validé le 20/12/2026 · [T02](https://github.com/MechroukNadia/NetDevOps-Lab/actions/runs/50609362907) · HTTP 200 et contenu `NetDevOps-WEB1` via eth1. |
 | T03 | Vérifier la passerelle de PC2 puis demander la même page. | Passerelle joignable, accès refusé, compteur correspondant en hausse. | À mesurer |
 | T04 | Relancer le playbook sans changer les variables. | Aucun changement signalé ni réelle dérive. | À mesurer |
 | T05 | Provoquer une erreur dans une copie de test du plan. | Échec de la validation, aucun déploiement. | À mesurer |
