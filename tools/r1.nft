@@ -1,0 +1,21 @@
+table inet lab {
+    counter ssh_denied { }
+    counter guest_http { }
+
+    chain input {
+        type filter hook input priority filter; policy drop;
+        iifname "lo" accept
+        iifname "eth0" ip saddr 172.28.42.1 ip daddr 172.28.42.11 tcp dport 22 accept
+        tcp dport 22 counter name ssh_denied reject with tcp reset
+        iifname "eth2" ip saddr 10.42.0.2 ip protocol 89 accept
+        iifname "eth1.10" ip saddr 10.42.10.0/24 ip daddr 10.42.10.1 icmp type echo-request accept
+        iifname "eth1.20" ip saddr 10.42.20.0/24 ip daddr 10.42.20.1 icmp type echo-request accept
+    }
+
+    chain forward {
+        type filter hook forward priority filter; policy drop;
+        iifname "eth1.20" ip saddr 10.42.20.0/24 ip daddr 10.42.30.10 tcp dport 80 counter name guest_http reject with tcp reset
+        iifname "eth1.10" oifname "eth2" ip saddr 10.42.10.0/24 ip daddr 10.42.30.10 tcp dport 80 ct state new,established accept
+        iifname "eth2" oifname "eth1.10" ip saddr 10.42.30.10 ip daddr 10.42.10.0/24 tcp sport 80 ct state established accept
+    }
+}

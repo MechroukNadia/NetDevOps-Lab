@@ -1,0 +1,14 @@
+AddressFamily inet
+HostKey /run/lab_host
+AllowUsers observer@172.28.42.1
+AuthenticationMethods publickey
+PubkeyAuthentication yes
+AuthorizedKeysFile /etc/ssh/lab_authorized_keys /run/lab_test.pub
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitEmptyPasswords no
+PermitRootLogin no
+PermitTTY no
+DisableForwarding yes
+PermitUserRC no
+ForceCommand /usr/bin/vtysh -c "show ip ospf neighbor"
