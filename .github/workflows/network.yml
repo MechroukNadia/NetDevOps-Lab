@@ -7,8 +7,7 @@ on:
     paths:
       - netdevops.clab.yml
       - design/adressage.csv
-      - tools/check_lab.sh
-      - tools/check_plan.py
+      - "tools/**"
       - .github/workflows/network.yml
 
 permissions:
@@ -36,14 +35,25 @@ jobs:
           sudo apt-get install -y /tmp/containerlab.deb
           containerlab version
 
+      - name: Construire les routeurs FRR avec nftables et OpenSSH
+        run: docker build -f tools/router.Dockerfile -t netdevops-router:10.7.1 tools
+
       - name: Déployer les six nœuds sur la VM éphémère
         id: lab
         run: sudo containerlab deploy -t netdevops.clab.yml
 
-      - name: Tester les VLAN, les routes OSPF et la page de WEB1 depuis PC1
+      - name: Vérifier le routage, les accès à WEB1 et la gestion SSH
         run: |
           bash tools/check_lab.sh
           docker exec clab-netdevops-pc1 curl --noproxy '*' --interface eth1 -fsSi --max-time 5 http://10.42.30.10/
+
+      - name: Diagnostiquer un échec des routeurs
+        if: failure()
+        run: |
+          for router in r1 r2; do
+            docker logs --tail 40 "clab-netdevops-$router" || true
+            docker exec "clab-netdevops-$router" nft list table inet lab || true
+          done
 
       - name: Relever les interfaces et le routage
         if: always() && steps.lab.outcome == 'success'
