@@ -12,7 +12,7 @@
 | Images | Choix ouvert. Certaines images Cisco requièrent un accès distinct. | FRRouting et Linux permettent de réaliser ce laboratoire avec des logiciels libres. |
 | Cas favorable | Explorer visuellement des équipements de différents constructeurs | Tester des changements et reconstruire souvent la même topologie |
 
-**Décision provisoire** — Containerlab sur Ubuntu, avec WSL 2 si le poste utilise Windows. Le choix dépend du diagnostic et du support réseau du noyau. Une VM Ubuntu dédiée reste une solution de repli si les fonctions VLAN ou de filtrage manquent. GNS3 reste pertinent si l’objectif devient la manipulation graphique. Les deux approches acceptent des conteneurs. La consommation réelle dépend des images retenues.
+**Environnement retenu.** Containerlab avec Docker Engine sur Linux. La validation automatisée utilise Ubuntu 24.04. Sous Windows, utiliser une distribution Ubuntu sous WSL 2 ou une VM Linux avec prise en charge des VLAN et de nftables. Les tests de la CI concernent uniquement la machine Ubuntu temporaire.
 
 ## Suivre une requête
 
@@ -33,15 +33,15 @@ flowchart TD
 
 **OSPF** échange les routes sur le transit uniquement. Les réseaux locaux seront annoncés avec des interfaces passives, qui n’essaient pas de former de voisinage avec les postes. Ce premier réseau n’a qu’un chemin entre sites. Une coupure provoquera une indisponibilité, ce qui permettra de tester la détection. Un troisième routeur offrira ensuite un chemin de secours.
 
-**Séparation** — eth0 est réservée à la gestion. Les préfixes des sites ne doivent jamais emprunter la passerelle Docker. Les routes vers les réseaux du laboratoire seront explicites sur les hôtes. Le service HTTP écoutera sur son adresse de données. Le poste invité ne doit pas avoir accès au réseau de gestion. Au lancement on vérifiera les interfaces des conteneurs, l’isolation des chemins de gestion, les conflits VPN/Docker et les ports réellement accessibles. Aucune route de gestion ne sera annoncée dans OSPF.
+**Séparation des flux.** Seuls PC1, R1 et R2 sont raccordés au réseau de gestion par eth0. PC2 et WEB1 utilisent uniquement leur interface de données. Le contrôle HTTP impose eth1 et vérifie le prochain saut. Aucune route de gestion n’est annoncée dans OSPF. Les pare-feu interdisent le transit entre la gestion et les réseaux de données.
 
 ## Qui fait quoi ?
 
 | Composant | Choix et limite | Vérification prévue |
 | --- | --- | --- |
-| Containerlab et FRR | Candidat de référence, Containerlab 0.80 ou ultérieur avec le type frr et l’image quay.io/frrouting/frr:containerlab-10.7.1. Versions exactes à verrouiller après essai. L’image FRR standard de même numéro ne lance pas SSH. | Valider le téléchargement, le démarrage de zebra et ospfd et l’adjacence FULL. |
-| Linux | Pont avec filtrage VLAN sur SW1. Sur R1, sous-interfaces 802.1Q et règles nftables pour les flux transférés. Une liste de préfixes OSPF ne remplace pas un filtre de paquets. | Contrôler les étiquettes, les deux passerelles et les compteurs. Si l’image FRR ne contient pas les utilitaires, piloter l’espace réseau depuis Ubuntu avec les outils de l’hôte. |
-| Python et Netmiko | Pilote linux vers un shell Linux du laboratoire, puis appel de vtysh, la console de FRR. Le compte admin de l’image ouvre directement vtysh. Le shell Linux fourni via root est très privilégié. Le réserver au lab isolé, par clé dédiée et avec contrôle de la clé hôte. Préférer un compte restreint dès que possible. | Vérifier le type de shell avant le premier essai en lecture. Lire les voisins et essayer une modification réversible, par exemple une description d’interface. |
+| Containerlab et FRR | La CI installe Containerlab 0.83.0 et construit [une image locale](../tools/router.Dockerfile) à partir de FRR 10.7.1. Le [script de démarrage](../tools/start-router.sh) installe le filtrage avant de lancer SSH puis FRR. | Contrôler les préfixes appris et l’état Full sur les deux routeurs. |
+| Linux | Le pont de SW1 filtre les VLAN. R1 termine la liaison 802.1Q. Les deux routeurs appliquent une politique de refus par défaut sur les entrées et les transferts. | Contrôler les deux passerelles, la réponse HTTP de WEB1 et les compteurs de refus. |
+| SSH et automatisation | Le compte `observer` est limité à `show ip ospf neighbor`. Une future automatisation avec Netmiko nécessitera une interface adaptée aux commandes autorisées. | Vérifier les clés d’hôte, les refus depuis les postes et la commande réellement exécutée depuis la gestion. |
 | Ansible et Jinja2 | Rendu local avec ansible.builtin.template. Ansible exécuté sur localhost pourra appliquer via le moteur Docker local et vtysh. Cela évite de supposer Python installé dans les routeurs ou une collection FRR maintenue. | Rendre deux fichiers différents depuis le même modèle, comparer et appliquer seulement les changements nécessaires. Confirmer l’idempotence. |
 | Supervision | Blackbox Exporter teste HTTP depuis le réseau de PC1. Une sonde TCP distincte teste le service SSH des routeurs sur le réseau de gestion. Prometheus collecte les mesures. Grafana les affiche. Alertmanager groupe et transmet les alertes. | Interrompre le transit. La sonde doit rester joignable et le contrôle HTTP doit échouer. Un test SSH ne valide pas OSPF. |
 | Extension SNMP | FRR peut communiquer avec un agent via AgentX. Il faut un agent SNMP et un collecteur tel que snmp_exporter. Cette extension servira aux compteurs d’interfaces. | Comparer les compteurs avec les statistiques locales. Évaluer SNMPv3 avant déploiement. |
@@ -50,7 +50,7 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    Git["Git · données et modèles"] --> CI["GitHub Actions · contrôles hors ligne"]
+    Git["Git · données et modèles"] --> CI["GitHub Actions · maquette temporaire"]
     CI -->|"Statut de la révision"| Human["Relecture et décision locale"]
     Human -->|"Même commit"| Ansible["Ansible et Jinja2 · rendu local"]
     Ansible -->|"Diff et sauvegarde avant application"| Lab["Laboratoire local"]
@@ -65,9 +65,9 @@ Le transfert entre GitHub et la machine est initié par la personne qui déploie
 
 ## Sécurité dès le premier démarrage
 
-- Isoler le laboratoire avant de démarrer SSH. Remplacer les identifiants par défaut de l’image, restreindre les sources d’administration et vérifier le refus d’une connexion par mot de passe. Ne publier aucun port de routeur sur l’hôte.
-- Utiliser des clés dédiées locales. Vérifier l’empreinte des hôtes via la console locale. Contrôler les clés publiques que Containerlab injecte automatiquement. Ne transmettre aucune clé privée à GitHub Actions.
-- Restreindre les interfaces web à 127.0.0.1. Ne connecter ni le laboratoire ni le socket Docker au service d’intégration en ligne. L’accès à Docker donne des privilèges importants.
+- Le compte `observer` reçoit une clé publique temporaire pendant le test. La clé privée reste dans un répertoire temporaire de l’hôte. Le serveur ignore les clés personnelles éventuellement installées par Containerlab dans les répertoires utilisateurs. Aucun port de routeur n’est publié sur l’hôte.
+- Le client compare la clé d’hôte présentée en SSH à celle obtenue par la console Docker. La confiance repose donc sur l’intégrité du moteur Docker. Pour une observation locale persistante, le fichier réservé à la clé publique est `/etc/ssh/lab_authorized_keys` dans chaque routeur. Le test utilise un fichier distinct dans `/run`.
+- WEB1 écoute sur 10.42.30.10:80 dans la maquette. La future interface Grafana devra rester locale. La CI construit sa propre maquette, sans accès au moteur Docker du poste personnel.
 - Conserver les sauvegardes réelles hors du dépôt. Examiner les fichiers indexés et leur historique avant publication. Révoquer un secret divulgué, même si le fichier a ensuite été supprimé.
 
 ## Documentation technique
