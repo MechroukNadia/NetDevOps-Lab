@@ -27,6 +27,11 @@ expect_refusal() {
     fi
 }
 
+if run pc2 ip link show eth0 >/dev/null 2>&1 || run pc2 ip route get 172.28.42.11 >/dev/null 2>&1; then
+    echo 'PC2 dispose d’un chemin de gestion inattendu' >&2
+    exit 1
+fi
+echo 'PC2 : aucune interface eth0 ni route vers la gestion de R1'
 run pc2 ip route get 10.42.30.10 | grep -F 'via 10.42.20.1 dev eth1'
 run pc2 ping -I eth1 -c 1 -W 2 10.42.20.1
 expect_refusal r1 guest_http pc2 eth1 http://10.42.30.10/
@@ -64,11 +69,19 @@ for router in r1 r2; do
     done
     docker exec -i "clab-netdevops-$router" sh -ec \
         'cat > /run/lab_test.pub && chmod 644 /run/lab_test.pub' < "$work/id.pub"
-    output=$(ssh -F /dev/null -i "$work/id" -o BatchMode=yes -o IdentitiesOnly=yes \
+    client=(ssh -F /dev/null -i "$work/id" -o BatchMode=yes -o IdentitiesOnly=yes \
         -o ConnectTimeout=5 -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null \
-        -o UserKnownHostsFile="$work/known_hosts" "observer@$address" 'echo SHELL_ACCESS')
+        -o UserKnownHostsFile="$work/known_hosts" "observer@$address")
+    output=$("${client[@]}" 'echo SHELL_ACCESS')
     [[ $output != *SHELL_ACCESS* ]]
     awk -v peer="$peer" '$1==peer && tolower($0) ~ /full/ {ok=1} END {exit !ok}' <<< "$output"
     run "$router" rm /run/lab_test.pub
+    # Après révocation, une panne TCP ou un échec de clé hôte ne vaut pas un refus d’authentification.
+    if LC_ALL=C "${client[@]}" true 2>"$work/denied"; then
+        echo "Clé de test encore autorisée sur $router" >&2
+        exit 1
+    fi
+    grep -Fq 'Permission denied (publickey)' "$work/denied" || { cat "$work/denied" >&2; exit 1; }
+    echo "Révocation OK : $router, seule la méthode publickey est proposée"
     echo "SSH OK : $router, clé vérifiée, commande imposée, voisin $peer Full"
 done
