@@ -54,3 +54,5 @@ if [[ "$response" != $'NetDevOps-WEB1\n200' ]]; then
     exit 1
 fi
 echo 'T02 OK : HTTP 200 et contenu de WEB1 vérifié depuis PC1'
+
+bash "$(dirname "$0")/check_access.sh"
