@@ -7,7 +7,8 @@ mgmt:
 topology:
   kinds:
     frr:
-      image: quay.io/frrouting/frr:10.7.1
+      image: netdevops-router:10.7.1
+      image-pull-policy: Never
       daemons: [ospfd]
     linux:
       image: nicolaka/netshoot:v0.13
@@ -44,6 +45,8 @@ topology:
 
     r1:
       kind: frr
+      env:
+        LAB_ROUTER: r1
       mgmt-ipv4: 172.28.42.11
       exec:
         - ip link add link eth1 name eth1.10 type vlan id 10
@@ -73,6 +76,8 @@ topology:
 
     r2:
       kind: frr
+      env:
+        LAB_ROUTER: r2
       mgmt-ipv4: 172.28.42.12
       startup-config: |
         frr defaults traditional
