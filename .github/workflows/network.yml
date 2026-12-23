@@ -28,6 +28,12 @@ jobs:
           bash -n tools/check_lab.sh
           docker version
 
+      - name: Préparer Netmiko et exécuter les tests unitaires
+        run: |
+          python3 -m venv .venv
+          .venv/bin/python -m pip install -r tools/requirements.txt
+          .venv/bin/python -m unittest discover -s tools -v
+
       - name: Installer Containerlab 0.83.0
         run: |
           curl -fsSL --retry 3 https://github.com/srl-labs/containerlab/releases/download/v0.83.0/containerlab_0.83.0_linux_amd64.deb -o /tmp/containerlab.deb
@@ -46,6 +52,14 @@ jobs:
         run: |
           bash tools/check_lab.sh
           docker exec clab-netdevops-pc1 curl --noproxy '*' --interface eth1 -fsSi --max-time 5 http://10.42.30.10/
+
+      - name: Collecter les voisins et vérifier la restauration avec Netmiko
+        run: |
+          source .venv/bin/activate
+          bash tools/check_automation.sh
+
+      - name: Vérifier à nouveau le service et les refus après restauration
+        run: bash tools/check_lab.sh
 
       - name: Diagnostiquer un échec des routeurs
         if: failure()
