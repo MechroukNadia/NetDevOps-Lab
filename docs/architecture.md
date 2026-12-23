@@ -31,7 +31,7 @@ flowchart TD
 4. R2 remet le paquet au serveur. WEB1 utilise 10.42.30.1 pour revenir vers les deux réseaux clients. R2 doit avoir appris ces réseaux via R1. La réponse emprunte le chemin inverse.
 5. Pour PC2, le trafic entre par eth1.20. La politique de filtrage interdit l’accès à l’intranet. On mesure le compteur de refus pour distinguer cette décision d’une absence de route.
 
-**OSPF** échange les routes sur le transit uniquement. Les réseaux locaux seront annoncés avec des interfaces passives, qui n’essaient pas de former de voisinage avec les postes. Ce premier réseau n’a qu’un chemin entre sites. Une coupure provoquera une indisponibilité, ce qui permettra de tester la détection. Un troisième routeur offrira ensuite un chemin de secours.
+**OSPF** échange les routes sur le transit uniquement. Les réseaux locaux sont annoncés avec des interfaces passives, qui n’essaient pas de former de voisinage avec les postes. Ce premier réseau n’a qu’un chemin entre sites. Une coupure provoquera une indisponibilité, ce qui permettra de tester la détection. Un troisième routeur offrira ensuite un chemin de secours.
 
 **Séparation des flux.** Seuls PC1, R1 et R2 sont raccordés au réseau de gestion par eth0. PC2 et WEB1 utilisent uniquement leur interface de données. Le contrôle HTTP impose eth1 et vérifie le prochain saut. Aucune route de gestion n’est annoncée dans OSPF. Les pare-feu interdisent le transit entre la gestion et les réseaux de données.
 
@@ -41,7 +41,7 @@ flowchart TD
 | --- | --- | --- |
 | Containerlab et FRR | La CI installe Containerlab 0.83.0 et construit [une image locale](../tools/router.Dockerfile) à partir de FRR 10.7.1. Le [script de démarrage](../tools/start-router.sh) installe le filtrage avant de lancer SSH puis FRR. | Contrôler les préfixes appris et l’état Full sur les deux routeurs. |
 | Linux | Le pont de SW1 filtre les VLAN. R1 termine la liaison 802.1Q. Les deux routeurs appliquent une politique de refus par défaut sur les entrées et les transferts. | Contrôler les deux passerelles, la réponse HTTP de WEB1 et les compteurs de refus. |
-| SSH et automatisation | Le compte `observer` est limité à `show ip ospf neighbor`. Une future automatisation avec Netmiko nécessitera une interface adaptée aux commandes autorisées. | Vérifier les clés d’hôte, les refus depuis les postes et la commande réellement exécutée depuis la gestion. |
+| SSH et automatisation | Le compte `observer` est limité à `show ip ospf neighbor`. Le compte `automation` utilise une [commande imposée](../tools/automation-cli.sh) qui limite les écritures à une description temporaire sur le transit. | Vérifier les clés d’hôte, les refus depuis les postes et la commande réellement exécutée depuis la gestion. |
 | Ansible et Jinja2 | Rendu local avec ansible.builtin.template. Ansible exécuté sur localhost pourra appliquer via le moteur Docker local et vtysh. Cela évite de supposer Python installé dans les routeurs ou une collection FRR maintenue. | Rendre deux fichiers différents depuis le même modèle, comparer et appliquer seulement les changements nécessaires. Confirmer l’idempotence. |
 | Supervision | Blackbox Exporter teste HTTP depuis le réseau de PC1. Une sonde TCP distincte teste le service SSH des routeurs sur le réseau de gestion. Prometheus collecte les mesures. Grafana les affiche. Alertmanager groupe et transmet les alertes. | Interrompre le transit. La sonde doit rester joignable et le contrôle HTTP doit échouer. Un test SSH ne valide pas OSPF. |
 | Extension SNMP | FRR peut communiquer avec un agent via AgentX. Il faut un agent SNMP et un collecteur tel que snmp_exporter. Cette extension servira aux compteurs d’interfaces. | Comparer les compteurs avec les statistiques locales. Évaluer SNMPv3 avant déploiement. |
@@ -54,7 +54,7 @@ flowchart TD
     CI -->|"Statut de la révision"| Human["Relecture et décision locale"]
     Human -->|"Même commit"| Ansible["Ansible et Jinja2 · rendu local"]
     Ansible -->|"Diff et sauvegarde avant application"| Lab["Laboratoire local"]
-    Check["Python et Netmiko"] -->|"SSH · lecture avant et après"| Lab
+    Check["Python et Netmiko"] -->|"SSH · lecture et essai réversible"| Lab
     Probe["Sonde depuis PC1"] -->|"HTTP par le transit"| Lab
     Prom["Prometheus"] -->|"Lit les mesures"| Probe
     Prom -->|"Règle déclenchée"| AM["Alertmanager"]
@@ -63,9 +63,18 @@ flowchart TD
 
 Le transfert entre GitHub et la machine est initié par la personne qui déploie. Le statut de la CI ne lance aucune commande sur le PC. Vérifier l’identifiant du commit, les différences et la sauvegarde. Tester un changement réduit avant de généraliser. Si le test échoue, restaurer l’état précédent depuis la gestion locale, tester les deux flux et conserver la chronologie de l’incident.
 
+## Modification réversible du transit
+
+Le [client Netmiko](../tools/ospf.py) ouvre une session SSH par routeur. Le pilote `terminal_server` dialogue avec la commande imposée par OpenSSH. Sur R1, le voisin attendu est `2.2.2.2` sur `eth2`. Sur R2, il s’agit de `1.1.1.1` sur `eth1`. Le script exige un seul voisin en état `Full` sur l’interface prévue.
+
+La description d’interface permet de tester une écriture dans la configuration active de FRRouting sans modifier le coût OSPF ni les adresses. Si la description est déjà renseignée, le test s’arrête sur ce routeur. Sinon, le client applique `NETDEVOPS-TEST`, relit la valeur et contrôle l’adjacence. Le bloc `finally` demande le retrait du marqueur, y compris si le client provoque une exception. La commande imposée refuse de supprimer une autre valeur.
+
+Le [script de contrôle](../tools/check_automation.sh) enregistre la section de configuration de chaque interface de transit par la console Docker. Après chaque scénario, il la compare octet par octet à la référence initiale. Ce contrôle indépendant complète la relecture par SSH. Les essais portent sur une maquette dédiée, sans modification concurrente.
+
 ## Sécurité dès le premier démarrage
 
 - Le compte `observer` reçoit une clé publique temporaire pendant le test. La clé privée reste dans un répertoire temporaire de l’hôte. Le serveur ignore les clés personnelles éventuellement installées par Containerlab dans les répertoires utilisateurs. Aucun port de routeur n’est publié sur l’hôte.
+- Le compte `automation` accepte uniquement la clé publique temporaire placée dans `/run/automation.pub`. Le script de contrôle retire cette autorisation sur les deux routeurs à la fin des essais.
 - Le client compare la clé d’hôte présentée en SSH à celle obtenue par la console Docker. La confiance repose donc sur l’intégrité du moteur Docker. Pour une observation locale persistante, le fichier réservé à la clé publique est `/etc/ssh/lab_authorized_keys` dans chaque routeur. Le test utilise un fichier distinct dans `/run`.
 - WEB1 écoute sur 10.42.30.10:80 dans la maquette. La future interface Grafana devra rester locale. La CI construit sa propre maquette, sans accès au moteur Docker du poste personnel.
 - Conserver les sauvegardes réelles hors du dépôt. Examiner les fichiers indexés et leur historique avant publication. Révoquer un secret divulgué, même si le fichier a ensuite été supprimé.
