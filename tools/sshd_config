@@ -1,6 +1,6 @@
 AddressFamily inet
 HostKey /run/lab_host
-AllowUsers observer@172.28.42.1
+AllowUsers observer@172.28.42.1 automation@172.28.42.1
 AuthenticationMethods publickey
 PubkeyAuthentication yes
 AuthorizedKeysFile /etc/ssh/lab_authorized_keys /run/lab_test.pub
@@ -11,4 +11,11 @@ PermitRootLogin no
 PermitTTY no
 DisableForwarding yes
 PermitUserRC no
-ForceCommand /usr/bin/vtysh -c "show ip ospf neighbor"
+
+Match User observer
+    ForceCommand /usr/bin/vtysh -c "show ip ospf neighbor"
+
+Match User automation
+    AuthorizedKeysFile /run/automation.pub
+    PermitTTY yes
+    ForceCommand /bin/sh /opt/netdevops/automation-cli.sh

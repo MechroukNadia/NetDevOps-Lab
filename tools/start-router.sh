@@ -1,13 +1,15 @@
 #!/bin/sh
 set -eu
 case "$LAB_ROUTER" in
-    r1) address=172.28.42.11 ;;
-    r2) address=172.28.42.12 ;;
+    r1) address=172.28.42.11 port=eth2 ;;
+    r2) address=172.28.42.12 port=eth1 ;;
     *) echo "Routeur inconnu" >&2; exit 1 ;;
 esac
 
 # Aucune interface de données ne doit acheminer de trafic avant le filtrage.
 nft -f "/opt/netdevops/$LAB_ROUTER.nft"
+echo "$port" > /opt/netdevops/transit
+chmod 644 /opt/netdevops/transit
 umask 077
 mkdir -p /run/sshd
 chmod 755 /run/sshd
