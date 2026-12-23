@@ -30,7 +30,7 @@ def neighbor(text, expected, port):
 
 def request(session, command):
     session.write_channel(command + "\n")
-    output = session.read_until_pattern(pattern=r"(?m)^END-LAB\s*$", read_timeout=10)
+    output = session.read_until_pattern(pattern=r"^END-LAB\s*$", re_flags=re.MULTILINE, read_timeout=10)
     body = output.rsplit("END-LAB", 1)[0].strip()
     if "ERROR" in body or "DENIED" in body or "%" in body:
         raise RuntimeError(f"Opération refusée ou en erreur : {command}")
@@ -39,7 +39,7 @@ def request(session, command):
 
 def audit(session, name, mode, report):
     _, peer, port = ROUTERS[name]
-    session.read_until_pattern(pattern=rf"(?m)^READY {port}\s*$", read_timeout=10)
+    session.read_until_pattern(pattern=rf"^READY {port}\s*$", re_flags=re.MULTILINE, read_timeout=10)
     report["before"] = neighbor(request(session, "neighbors"), peer, port)
     if mode == "read":
         return

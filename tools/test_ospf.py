@@ -1,4 +1,5 @@
 """Tests hors ligne du scénario Netmiko et du contrôle des voisins."""
+import re
 import unittest
 from ospf import TrialFailure, audit, neighbor
 
@@ -14,7 +15,15 @@ class FakeSession:
     def write_channel(self, command):
         self.commands.append(command.strip())
 
-    def read_until_pattern(self, **kwargs):
+    def read_until_pattern(self, pattern, read_timeout, re_flags=0):
+        # Netmiko ajoute un groupe capturant lors du découpage de la réponse.
+        text = self.response()
+        parts = re.split(f"({pattern})", text, maxsplit=1, flags=re_flags)
+        if len(parts) != 3:
+            raise TimeoutError("Marqueur de réponse absent")
+        return parts[0] + parts[1]
+
+    def response(self):
         if not self.commands:
             return "READY eth2"
         command = self.commands[-1]
