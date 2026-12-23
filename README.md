@@ -23,13 +23,14 @@ Les deux routeurs échangent les préfixes des réseaux locaux au moyen d’OSPF
 
 ## Méthode expérimentale
 
-Les configurations seront générées à partir de modèles Jinja2 et versionnées avec Git. Après validation des fichiers par GitHub Actions, Ansible appliquera les configurations dans le laboratoire local. Des scripts Python utilisant Netmiko relèveront l’état du voisinage OSPF et les routes apprises avant et après chaque intervention.
+GitHub Actions déploie une maquette temporaire et vérifie le routage, les règles de filtrage et les accès SSH. Un script Python utilise Netmiko pour contrôler les voisins OSPF et tester une modification réversible sur les deux routeurs. La génération des configurations avec Jinja2 et leur déploiement avec Ansible constituent l’étape suivante.
 
-| Test prévu | Critère de validation |
+| Test | Critère de validation |
 | --- | --- |
 | Routage intersite | L’adjacence OSPF atteint l’état `FULL`. R1 apprend le réseau des serveurs et R2 apprend les deux réseaux utilisateurs. |
 | Accès des salariés | Une requête HTTP émise depuis PC1 vers WEB1 reçoit le code `200`. |
 | Isolation des invités | PC2 atteint sa passerelle. Sa tentative d’accès à WEB1 incrémente le compteur de la règle de refus sur R1. |
+| Modification réversible | Les deux interfaces de transit retrouvent leur configuration initiale après un essai normal et après une exception simulée. |
 | Idempotence du déploiement | Une seconde exécution d’Ansible avec les mêmes paramètres ne modifie aucune configuration. |
 | Interruption et reprise du service | Les horodatages de la coupure, de l’alerte, de la restauration de la liaison et de la première réponse HTTP réussie permettent de calculer les délais de détection et de reprise. |
 
@@ -55,7 +56,7 @@ OK : 5 réseaux distincts, 11 adresses utilisables et uniques.
 
 Les règles [de R1](tools/r1.nft) et [de R2](tools/r2.nft) sont chargées au démarrage avant FRRouting et OpenSSH. Les chaînes d’entrée et de transfert rejettent par défaut les flux sans autorisation. La politique de transfert autorise le trafic HTTP du VLAN 10 vers WEB1 et les réponses associées. R1 rejette explicitement les connexions HTTP du VLAN 20 avec une réinitialisation TCP et incrémente le compteur `guest_http`.
 
-L’accès SSH est réservé à l’hôte Linux du laboratoire, identifié par l’adresse `172.28.42.1` sur le pont Docker. Les deux serveurs écoutent uniquement sur leurs adresses de gestion. Le compte `observer` s’authentifie par clé et ne peut consulter que les voisins OSPF. La [configuration SSH](tools/sshd_config) interdit les mots de passe, les connexions root, les terminaux interactifs et les redirections de ports.
+L’accès SSH est réservé à l’hôte Linux du laboratoire, identifié par l’adresse `172.28.42.1` sur le pont Docker. Les deux serveurs écoutent uniquement sur leurs adresses de gestion. Le compte `observer` s’authentifie par clé et ne peut consulter que les voisins OSPF. La [configuration SSH](tools/sshd_config) interdit les mots de passe, les connexions root et les redirections de ports. Seul le compte `automation` peut ouvrir un pseudo-terminal. Il exécute une [commande imposée](tools/automation-cli.sh) qui limite les écritures à la description de l’interface de transit.
 
 ## Déploiement et validation du réseau
 
@@ -88,6 +89,30 @@ sudo docker exec clab-netdevops-r1 vtysh -c 'show ip ospf neighbor'
 sudo docker exec clab-netdevops-r2 vtysh -c 'show ip route ospf'
 ```
 
+### Automatisation avec Python et Netmiko
+
+Exécuter les commandes suivantes après le déploiement et le premier contrôle réseau, depuis la racine du dépôt. Le compte utilisé doit pouvoir exécuter `docker exec` sur la maquette. La création de l’environnement virtuel requiert le module Python `venv`.
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r tools/requirements.txt
+python -m unittest discover -s tools -v
+bash tools/check_automation.sh
+bash tools/check_lab.sh
+deactivate
+```
+
+Le [test d’intégration](tools/check_automation.sh) crée une clé SSH temporaire, vérifie les clés d’hôte et lance trois scénarios. Le [client Python](tools/ospf.py) produit pour chaque scénario un rapport JSON contenant les résultats de R1 et R2.
+
+| Scénario | Contrôle effectué |
+| --- | --- |
+| `read` | Vérification de l’identifiant du voisin, de son état `Full` et de l’interface de transit. |
+| `trial` | Ajout de la description `NETDEVOPS-TEST` sur R1 et R2, contrôle du voisinage puis retrait de la description. Une description existante empêche l’écriture. |
+| `simulate-failure` | Déclenchement d’une exception Python après l’écriture pour vérifier la restauration. Le lien reste actif pendant cet essai. |
+
+Le client renvoie le code `2` pour l’exception volontaire sur les deux routeurs après restauration. Le script de contrôle attend ce code uniquement pour le dernier scénario. Il compare également la configuration de chaque interface de transit à son état initial via la console Docker. Le dernier passage de `check_lab.sh` vérifie le routage, le service HTTP, le filtrage et les accès SSH.
+
 Pour arrêter et retirer les conteneurs de la maquette après les essais, exécuter `sudo containerlab destroy -t netdevops.clab.yml`.
 
 ### Résultats expérimentaux
@@ -99,6 +124,12 @@ Le [premier essai](https://github.com/MechroukNadia/NetDevOps-Lab/actions/runs/5
 Une [deuxième exécution réussie](https://github.com/MechroukNadia/NetDevOps-Lab/actions/runs/50609502948) a reproduit ces résultats sur une nouvelle machine. Le [workflow de validation](.github/workflows/network.yml) déploie les six nœuds, exécute les contrôles et détruit la maquette à chaque essai. Il se lance manuellement ou lors d’une modification de la topologie, du plan IPv4, des fichiers du dossier `tools` ou du workflow sur `master`.
 
 Le 21 décembre 2026, après un [premier essai du filtrage](https://github.com/MechroukNadia/NetDevOps-Lab/actions/runs/50769864899), la [recette avec filtrage et accès SSH](https://github.com/MechroukNadia/NetDevOps-Lab/actions/runs/50770162711) a confirmé les routes OSPF et la réponse HTTP 200 pour PC1. PC2 a reçu une réponse de sa passerelle, mais R1 a bloqué sa requête HTTP. Le compteur `guest_http` est passé de 0 à 1. Les trois tentatives de connexion au port 22 depuis les postes ont été rejetées. Depuis l’hôte, les deux sessions SSH ont renvoyé la liste des voisins OSPF. Après le retrait de la clé de test, les deux serveurs ont refusé une nouvelle authentification avec cette clé.
+
+Le 23 décembre 2026, le [premier essai Netmiko](https://github.com/MechroukNadia/NetDevOps-Lab/actions/runs/51391169509) a échoué avant l’écriture sur les routeurs. Netmiko regroupait le motif de lecture SSH entre parenthèses, ce qui rendait invalide la position de l’option multiligne. Le [correctif](https://github.com/MechroukNadia/NetDevOps-Lab/commit/54afd4ab149fed6120f24a63f8470d327d2a8c96) transmet cette option séparément. Les tests unitaires reproduisent désormais ce traitement des réponses.
+
+Lors du [deuxième essai](https://github.com/MechroukNadia/NetDevOps-Lab/actions/runs/51391594210), la collecte des voisins a réussi. Le client a ensuite interprété la note `% Configuration applied with notes` comme une erreur. Le [contrôle des écritures](https://github.com/MechroukNadia/NetDevOps-Lab/commit/91be29d602ad8897498ca72bf4d559d4920815ca) tient désormais compte du code de retour de `vtysh` et de la valeur relue sur chaque routeur. Les diagnostics restent visibles dans les journaux.
+
+La [validation du 23 décembre 2026](https://github.com/MechroukNadia/NetDevOps-Lab/actions/runs/51392049405) a confirmé les sept tests unitaires et les trois scénarios Netmiko. R1 et R2 ont conservé leur voisin en état `Full` à chaque relevé. Après les deux essais d’écriture, y compris celui avec exception simulée, les configurations des interfaces de transit étaient identiques aux références initiales. Avant et après les essais, PC1 a reçu la page attendue avec le code HTTP 200. Les deux requêtes de PC2 ont fait passer le compteur `guest_http` de 0 à 1 puis de 1 à 2.
 
 ## Documentation
 
