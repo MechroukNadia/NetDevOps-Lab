@@ -1,7 +1,7 @@
 """Tests hors ligne du scénario Netmiko et du contrôle des voisins."""
 import re
 import unittest
-from ospf import TrialFailure, audit, neighbor
+from ospf import TrialFailure, audit, neighbor, request
 
 FULL = "2.2.2.2 1 Full/- 5s 35s 10.42.0.2 eth2:10.42.0.1 0 0 0"
 
@@ -31,7 +31,12 @@ class FakeSession:
             self.value = "NETDEVOPS-TEST"
         if command == "restore" and not self.failed_restore:
             self.value = ""
-        return {"neighbors": FULL, "status": "DESCRIPTION=" + self.value}.get(command, "") + "\nEND-LAB\n"
+        return {
+            "neighbors": FULL,
+            "status": "DESCRIPTION=" + self.value,
+            "apply": "OK apply",
+            "restore": "OK restore",
+        }[command] + "\nEND-LAB\n"
 
 
 class OspfTests(unittest.TestCase):
@@ -45,6 +50,13 @@ class OspfTests(unittest.TestCase):
         session = FakeSession()
         audit(session, "r1", "read", {})
         self.assertEqual(session.commands, ["neighbors"])
+
+    def test_write_acknowledgment(self):
+        session = FakeSession()
+        for message in ["", "ERROR apply", "OK restore", "% diagnostic"]:
+            session.response = lambda: message + "\nEND-LAB\n"
+            with self.subTest(message=message), self.assertRaises(RuntimeError):
+                request(session, "apply")
 
     def test_trial(self):
         report = {}

@@ -32,6 +32,15 @@ def request(session, command):
     session.write_channel(command + "\n")
     output = session.read_until_pattern(pattern=r"^END-LAB\s*$", re_flags=re.MULTILINE, read_timeout=10)
     body = output.rsplit("END-LAB", 1)[0].strip()
+    if command in {"apply", "restore"}:
+        # Le code de retour de vtysh et la relecture font foi. Conserver les
+        # diagnostics de ces deux commandes fixes, même en cas de succès.
+        lines = body.splitlines()
+        if not lines or lines[-1] != f"OK {command}":
+            raise RuntimeError(f"Échec de {command} : {body[:500]}")
+        if len(lines) > 1:
+            print(f"FRR ({command}) : {lines[:-1]}", file=sys.stderr)
+        return body
     if "ERROR" in body or "DENIED" in body or "%" in body:
         raise RuntimeError(f"Opération refusée ou en erreur : {command}")
     return body

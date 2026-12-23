@@ -47,9 +47,14 @@ while IFS= read -r request; do
                 echo 'ERROR description déjà définie'
             else
                 changed=1
-                configure 'description NETDEVOPS-TEST'
+                if configure 'description NETDEVOPS-TEST'; then
+                    echo 'OK apply'
+                else
+                    echo 'ERROR apply'
+                fi
             fi ;;
-        restore) restore ;;
+        restore)
+            if restore; then echo 'OK restore'; else echo 'ERROR restore'; fi ;;
         exit) break ;;
         *) echo 'DENIED' ;;
     esac
