@@ -42,7 +42,7 @@ flowchart TD
 | Containerlab et FRR | La CI installe Containerlab 0.83.0 et construit [une image locale](../tools/router.Dockerfile) à partir de FRR 10.7.1. Le [script de démarrage](../tools/start-router.sh) installe le filtrage avant de lancer SSH puis FRR. | Contrôler les préfixes appris et l’état Full sur les deux routeurs. |
 | Linux | Le pont de SW1 filtre les VLAN. R1 termine la liaison 802.1Q. Les deux routeurs appliquent une politique de refus par défaut sur les entrées et les transferts. | Contrôler les deux passerelles, la réponse HTTP de WEB1 et les compteurs de refus. |
 | SSH et automatisation | Le compte `observer` est limité à `show ip ospf neighbor`. Le compte `automation` utilise une [commande imposée](../tools/automation-cli.sh) qui limite les écritures à une description temporaire sur le transit. | Vérifier les clés d’hôte, les refus depuis les postes et la commande réellement exécutée depuis la gestion. |
-| Ansible et Jinja2 | Rendu local avec ansible.builtin.template. Ansible exécuté sur localhost pourra appliquer via le moteur Docker local et vtysh. Cela évite de supposer Python installé dans les routeurs ou une collection FRR maintenue. | Rendre deux fichiers différents depuis le même modèle, comparer et appliquer seulement les changements nécessaires. Confirmer l’idempotence. |
+| Ansible et Jinja2 | Le [playbook](../tools/transit.yml) s’exécute sur `localhost`. Il rend un fragment FRR par routeur et appelle `vtysh` par la console Docker. | Contrôler les coûts actifs et comparer les configurations complètes après deux exécutions. |
 | Supervision | Blackbox Exporter teste HTTP depuis le réseau de PC1. Une sonde TCP distincte teste le service SSH des routeurs sur le réseau de gestion. Prometheus collecte les mesures. Grafana les affiche. Alertmanager groupe et transmet les alertes. | Interrompre le transit. La sonde doit rester joignable et le contrôle HTTP doit échouer. Un test SSH ne valide pas OSPF. |
 | Extension SNMP | FRR peut communiquer avec un agent via AgentX. Il faut un agent SNMP et un collecteur tel que snmp_exporter. Cette extension servira aux compteurs d’interfaces. | Comparer les compteurs avec les statistiques locales. Évaluer SNMPv3 avant déploiement. |
 
@@ -53,7 +53,7 @@ flowchart TD
     Git["Git · données et modèles"] --> CI["GitHub Actions · maquette temporaire"]
     CI -->|"Statut de la révision"| Human["Relecture et décision locale"]
     Human -->|"Même commit"| Ansible["Ansible et Jinja2 · rendu local"]
-    Ansible -->|"Diff et sauvegarde avant application"| Lab["Laboratoire local"]
+    Ansible -->|"Prévisualisation puis application des écarts"| Lab["Laboratoire local"]
     Check["Python et Netmiko"] -->|"SSH · lecture et essai réversible"| Lab
     Probe["Sonde depuis PC1"] -->|"HTTP par le transit"| Lab
     Prom["Prometheus"] -->|"Lit les mesures"| Probe
@@ -70,6 +70,19 @@ Le [client Netmiko](../tools/ospf.py) ouvre une session SSH par routeur. Le pilo
 La description d’interface permet de tester une écriture dans la configuration active de FRRouting sans modifier le coût OSPF ni les adresses. Si la description est déjà renseignée, le test s’arrête sur ce routeur. Sinon, le client applique `NETDEVOPS-TEST`, relit la valeur et contrôle l’adjacence. Le bloc `finally` demande le retrait du marqueur, y compris si le client provoque une exception. La commande imposée refuse de supprimer une autre valeur.
 
 Le [script de contrôle](../tools/check_automation.sh) enregistre la section de configuration de chaque interface de transit par la console Docker. Après chaque scénario, il la compare octet par octet à la référence initiale. Ce contrôle indépendant complète la relecture par SSH. Les essais portent sur une maquette dédiée, sans modification concurrente.
+
+## Déploiement des coûts OSPF
+
+Les [variables YAML](../tools/costs.yml) définissent un coût sortant entier par routeur. Le playbook valide les deux valeurs avant toute écriture et vérifie que chaque interface de transit est configurée en mode OSPF point à point. Il applique le [modèle Jinja2](../tools/transit.j2) à R1 puis à R2.
+
+| Routeur | Interface locale | Voisin | Coût demandé |
+| --- | --- | --- | --- |
+| R1 | `eth2` | R2 | 20 |
+| R2 | `eth1` | R1 | 30 |
+
+Le mode `--check` lit la configuration active et présente les écarts. En mode normal, le playbook conserve les fragments dans `generated/`, répertoire exclu de Git. Il ne transmet les commandes de configuration qu’aux interfaces dont le coût diffère, puis relit les deux configurations. Les comptes SSH restent inchangés. L’accès au moteur Docker est nécessaire sur l’hôte qui exécute Ansible.
+
+Le [test T04](../tools/check_ansible.sh) compare les sorties complètes de `show running-config` avant et après la prévisualisation, puis entre les deux applications. Cette seconde comparaison complète le compteur de changements déclaré par Ansible. Les copies temporaires sont supprimées en fin de test. Les deux écritures sont successives et le playbook ne réalise pas de retour arrière automatique si la seconde échoue.
 
 ## Sécurité dès le premier démarrage
 
