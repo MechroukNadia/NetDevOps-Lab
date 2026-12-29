@@ -23,7 +23,7 @@ Les deux routeurs échangent les préfixes des réseaux locaux au moyen d’OSPF
 
 ## Méthode expérimentale
 
-GitHub Actions déploie une maquette temporaire et vérifie le routage, les règles de filtrage et les accès SSH. Un script Python utilise Netmiko pour contrôler les voisins OSPF et tester une modification réversible sur les deux routeurs. La génération des configurations avec Jinja2 et leur déploiement avec Ansible constituent l’étape suivante.
+GitHub Actions déploie une maquette temporaire et vérifie le routage, les règles de filtrage et les accès SSH. Un script Python utilise Netmiko pour contrôler les voisins OSPF et tester une modification réversible sur les deux routeurs. Ansible génère ensuite deux fragments de configuration avec Jinja2 et ajuste les coûts OSPF sur le transit. Un second passage sert à vérifier l’idempotence du déploiement.
 
 | Test | Critère de validation |
 | --- | --- |
@@ -113,6 +113,31 @@ Le [test d’intégration](tools/check_automation.sh) crée une clé SSH tempora
 
 Le client renvoie le code `2` pour l’exception volontaire sur les deux routeurs après restauration. Le script de contrôle attend ce code uniquement pour le dernier scénario. Il compare également la configuration de chaque interface de transit à son état initial via la console Docker. Le dernier passage de `check_lab.sh` vérifie le routage, le service HTTP, le filtrage et les accès SSH.
 
+### Configuration des coûts OSPF avec Ansible
+
+Le [playbook Ansible](tools/transit.yml) utilise les [variables YAML](tools/costs.yml) et un [modèle Jinja2](tools/transit.j2) commun. Le coût sortant vaut 20 sur `eth2` de R1 et 30 sur `eth1` de R2. Ces valeurs distinctes permettent de vérifier que chaque configuration cible la bonne interface. La topologie ne comporte qu’un chemin entre sites. L’essai évalue donc la configuration des coûts et la continuité du service, sans comparer plusieurs chemins.
+
+Depuis la racine du dépôt, sur la maquette déjà déployée, réactiver l’environnement Python préparé ci-dessus. La validation sur Ubuntu 24.04 utilise Python 3.12. Si l’environnement existait avant l’ajout d’Ansible, actualiser les dépendances.
+
+```bash
+source .venv/bin/activate
+python -m pip install -r tools/requirements.txt
+ansible-playbook -i localhost, --syntax-check tools/transit.yml
+ansible-playbook -i localhost, --check --diff tools/transit.yml
+```
+
+La prévisualisation indique les écarts entre le coût actif et le coût demandé. Après lecture des différences, exécuter la recette sur la maquette dédiée.
+
+```bash
+bash tools/check_ansible.sh
+bash tools/check_lab.sh
+deactivate
+```
+
+Le [test T04](tools/check_ansible.sh) vérifie le rejet d’un coût nul et l’absence d’écriture lors de la prévisualisation. Il applique ensuite le playbook deux fois. Il contrôle les fragments `generated/r1.conf` et `generated/r2.conf`, les coûts relus dans FRRouting, le bilan `changed=0` du second passage et l’égalité des configurations actives entre les deux passages. Le test réseau vérifie ensuite les routes et les accès.
+
+Pour une application unique après prévisualisation, utiliser `ansible-playbook -i localhost, --diff tools/transit.yml` avec l’environnement activé. Les coûts restent actifs dans les conteneurs. Une destruction suivie d’un nouveau déploiement rétablit la configuration de démarrage définie dans la topologie.
+
 Pour arrêter et retirer les conteneurs de la maquette après les essais, exécuter `sudo containerlab destroy -t netdevops.clab.yml`.
 
 ### Résultats expérimentaux
@@ -130,6 +155,10 @@ Le 23 décembre 2026, le [premier essai Netmiko](https://github.com/MechroukNadi
 Lors du [deuxième essai](https://github.com/MechroukNadia/NetDevOps-Lab/actions/runs/51391594210), la collecte des voisins a réussi. Le client a ensuite interprété la note `% Configuration applied with notes` comme une erreur. Le [contrôle des écritures](https://github.com/MechroukNadia/NetDevOps-Lab/commit/91be29d602ad8897498ca72bf4d559d4920815ca) tient désormais compte du code de retour de `vtysh` et de la valeur relue sur chaque routeur. Les diagnostics restent visibles dans les journaux.
 
 La [validation du 23 décembre 2026](https://github.com/MechroukNadia/NetDevOps-Lab/actions/runs/51392049405) a confirmé les sept tests unitaires et les trois scénarios Netmiko. R1 et R2 ont conservé leur voisin en état `Full` à chaque relevé. Après les deux essais d’écriture, y compris celui avec exception simulée, les configurations des interfaces de transit étaient identiques aux références initiales. Avant et après les essais, PC1 a reçu la page attendue avec le code HTTP 200. Les deux requêtes de PC2 ont fait passer le compteur `guest_http` de 0 à 1 puis de 1 à 2.
+
+Le 30 décembre 2026, la [recette Ansible sur GitHub Actions](https://github.com/MechroukNadia/NetDevOps-Lab/actions/runs/52640848172) a validé T04. La prévisualisation a signalé les deux écarts sans modifier les routeurs. Les coûts relus après application étaient de 20 sur R1 et de 30 sur R2. Le second passage a donné `changed=0`, `unreachable=0` et `failed=0`. La comparaison des configurations FRR a confirmé l’absence de changement.
+
+Après le déploiement, la métrique OSPF de la route vers le réseau serveur était de 30 sur R1. Celle des deux routes vers les VLAN utilisateurs était de 40 sur R2. Ces métriques incluent le coût du réseau de destination. Les voisins sont restés en état `Full` lors des contrôles. PC1 a reçu le contenu attendu avec le code HTTP 200 et le refus de PC2 a fait passer le compteur `guest_http` de 2 à 3. Les contrôles SSH ont également réussi.
 
 ## Documentation
 
