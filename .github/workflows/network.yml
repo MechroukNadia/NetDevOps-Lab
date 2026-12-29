@@ -28,10 +28,11 @@ jobs:
           bash -n tools/check_lab.sh
           docker version
 
-      - name: Préparer Netmiko et exécuter les tests unitaires
+      - name: Vérifier le playbook Ansible et exécuter les tests Python
         run: |
           python3 -m venv .venv
           .venv/bin/python -m pip install -r tools/requirements.txt
+          .venv/bin/ansible-playbook -i localhost, --syntax-check tools/transit.yml
           .venv/bin/python -m unittest discover -s tools -v
 
       - name: Installer Containerlab 0.83.0
@@ -59,6 +60,14 @@ jobs:
           bash tools/check_automation.sh
 
       - name: Vérifier à nouveau le service et les refus après restauration
+        run: bash tools/check_lab.sh
+
+      - name: Prévisualiser les coûts OSPF et vérifier l’idempotence Ansible
+        run: |
+          source .venv/bin/activate
+          bash tools/check_ansible.sh
+
+      - name: Contrôler OSPF, HTTP, le filtrage et SSH après Ansible
         run: bash tools/check_lab.sh
 
       - name: Diagnostiquer un échec des routeurs
