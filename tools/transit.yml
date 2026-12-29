@@ -1,0 +1,117 @@
+---
+- name: Configurer les coûts OSPF du transit dans la maquette locale
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - costs.yml
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+    ports:
+      r1: eth2
+      r2: eth1
+    output_dir: "{{ playbook_dir }}/../generated"
+  tasks:
+    - name: Vérifier les deux routeurs et les coûts avant toute écriture
+      ansible.builtin.assert:
+        that:
+          - ospf_costs is mapping
+          - ospf_costs.keys() | sort == ports.keys() | sort
+          - ospf_costs[item] is integer
+          - 1 <= ospf_costs[item] <= 65535
+        fail_msg: "Coûts OSPF invalides pour la maquette"
+      loop: "{{ ports.keys() | list }}"
+
+    - name: Lire la configuration active des deux routeurs
+      ansible.builtin.command:
+        argv: [docker, exec, "clab-netdevops-{{ item }}", vtysh, -c, show running-config]
+      loop: "{{ ports.keys() | list }}"
+      check_mode: false
+      changed_when: false
+      register: running
+
+    - name: Préparer les fragments FRR et isoler les interfaces de transit
+      vars:
+        router: "{{ item.item }}"
+        pattern: '(?m)^interface {{ ports[router] }}\n((?:[ \t]+.*\n)+)'
+      ansible.builtin.set_fact:
+        plans: >-
+          {{ plans | default({}) | combine({router: {
+              'fragment': lookup('ansible.builtin.template', 'transit.j2'),
+              'sections': (item.stdout ~ '\n') | regex_findall(pattern)
+          }}) }}
+      loop: "{{ running.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Refuser un transit absent, ambigu ou sans OSPF point à point
+      ansible.builtin.assert:
+        that:
+          - plans[item].sections | length == 1
+          - "'ip ospf network point-to-point' in plans[item].sections[0]"
+          - plans[item].sections[0] | regex_findall('(?m)^ +ip ospf cost ') | length <= 1
+      loop: "{{ ports.keys() | list }}"
+
+    - name: Créer le répertoire local des configurations
+      ansible.builtin.file:
+        path: "{{ output_dir }}"
+        state: directory
+        mode: '0700'
+      when: not ansible_check_mode
+
+    - name: Conserver les deux fragments générés hors de Git
+      ansible.builtin.copy:
+        content: "{{ plans[item].fragment }}"
+        dest: "{{ output_dir }}/{{ item }}.conf"
+        mode: '0600'
+      loop: "{{ ports.keys() | list }}"
+      when: not ansible_check_mode
+
+    - name: Afficher les différences avec la configuration active
+      vars:
+        current: "{{ plans[item].sections[0] | regex_search('(?m)^ +ip ospf cost .*') }}"
+      ansible.builtin.debug:
+        msg: >-
+          {{ item }} / {{ ports[item] }} :
+          {{ (current | default('coût automatique', true)) | trim }}
+          -> {{ plans[item].fragment.splitlines()[1] | trim }}
+      loop: "{{ ports.keys() | list }}"
+      when: (plans[item].fragment.splitlines()[1] | trim) not in (plans[item].sections[0].splitlines() | map('trim'))
+      changed_when: ansible_check_mode
+
+    - name: Appliquer uniquement les écarts sur les interfaces concernées
+      vars:
+        lines: "{{ plans[item].fragment.splitlines() }}"
+      ansible.builtin.command:
+        argv:
+          - docker
+          - exec
+          - "clab-netdevops-{{ item }}"
+          - vtysh
+          - -c
+          - configure terminal
+          - -c
+          - "{{ lines[0] }}"
+          - -c
+          - "{{ lines[1] | trim }}"
+          - -c
+          - "{{ lines[2] }}"
+      loop: "{{ ports.keys() | list }}"
+      when:
+        - not ansible_check_mode
+        - (lines[1] | trim) not in (plans[item].sections[0].splitlines() | map('trim'))
+
+    - name: Relire le coût actif sur chaque interface après application
+      ansible.builtin.command:
+        argv: [docker, exec, "clab-netdevops-{{ item }}", vtysh, -c, show running-config]
+      register: actual
+      changed_when: false
+      failed_when: >-
+        actual.rc != 0 or
+        (actual.stdout ~ '\n') | regex_findall(pattern) | length != 1 or
+        (plans[item].fragment.splitlines()[1] | trim) not in
+        (((actual.stdout ~ '\n') | regex_findall(pattern))[0].splitlines() | map('trim'))
+      vars:
+        pattern: '(?m)^interface {{ ports[item] }}\n((?:[ \t]+.*\n)+)'
+      loop: "{{ ports.keys() | list }}"
+      when: not ansible_check_mode

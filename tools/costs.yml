@@ -1,0 +1,4 @@
+# Coûts OSPF sortants du lien intersite, compris entre 1 et 65535.
+ospf_costs:
+  r1: 20
+  r2: 30
