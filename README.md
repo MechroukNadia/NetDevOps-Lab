@@ -32,6 +32,7 @@ GitHub Actions déploie une maquette temporaire et vérifie le routage, les règ
 | Isolation des invités | PC2 atteint sa passerelle. Sa tentative d’accès à WEB1 incrémente le compteur de la règle de refus sur R1. |
 | Modification réversible | Les deux interfaces de transit retrouvent leur configuration initiale après un essai normal et après une exception simulée. |
 | Idempotence du déploiement | Une seconde exécution d’Ansible avec les mêmes paramètres ne modifie aucune configuration. |
+| Restauration du coût OSPF | La métrique de la route vers WEB1 varie pendant l’essai puis revient à sa valeur initiale. Les configurations de R1 et R2 correspondent aux copies locales. |
 | Interruption et reprise du service | Les horodatages de la coupure, de l’alerte, de la restauration de la liaison et de la première réponse HTTP réussie permettent de calculer les délais de détection et de reprise. |
 
 Pour le dernier test, Blackbox Exporter émettra des requêtes HTTP depuis le réseau des salariés. Prometheus collectera les mesures par un réseau de gestion indépendant de la liaison intersite. La sonde restera ainsi accessible pendant la panne. Grafana présentera l’évolution de la disponibilité du service et Alertmanager transmettra les alertes.
@@ -138,6 +139,26 @@ Le [test T04](tools/check_ansible.sh) vérifie le rejet d’un coût nul et l’
 
 Pour une application unique après prévisualisation, utiliser `ansible-playbook -i localhost, --diff tools/transit.yml` avec l’environnement activé. Les coûts restent actifs dans les conteneurs. Une destruction suivie d’un nouveau déploiement rétablit la configuration de démarrage définie dans la topologie.
 
+### Sauvegarde locale et restauration du coût OSPF
+
+Après le déploiement Ansible, les deux interfaces de transit ont un coût explicite. Le [script de sauvegarde](tools/backup.py) enregistre les configurations actives de FRRouting sur l’hôte dans un répertoire horodaté sous `backups/`. Les fichiers bruts restent exclus de Git. La commande `summary` produit un [résumé expurgé](docs/exemple-sauvegarde.json) limité aux noms des routeurs, aux interfaces de transit et aux coûts OSPF.
+
+```bash
+dossier=$(python3 tools/backup.py save)
+python3 tools/backup.py summary "$dossier"
+```
+
+Pour reproduire l’essai sur une maquette dédiée, laisser les deux routeurs accessibles et éviter toute autre modification pendant le test.
+
+```bash
+python3 tools/check_restore.py
+bash tools/check_lab.sh
+```
+
+Le [scénario de restauration](tools/check_restore.py) crée sa propre sauvegarde, modifie le coût de R1 et attend que la métrique de la route vers le réseau de WEB1 évolue. Il relit le coût initial sur disque et le rétablit. Le contrôle final compare les deux configurations actives aux copies initiales, puis `check_lab.sh` vérifie le routage, l’intranet, le filtrage et les accès SSH.
+
+Pour rétablir séparément le coût de R1 à partir du premier dossier, utiliser `python3 tools/backup.py restore "$dossier" r1`, puis `bash tools/check_lab.sh`. La commande accepte aussi `r2`. La restauration porte uniquement sur le coût explicite de l’interface de transit. Les autres paramètres FRR et les règles nftables restent inchangés.
+
 Pour arrêter et retirer les conteneurs de la maquette après les essais, exécuter `sudo containerlab destroy -t netdevops.clab.yml`.
 
 ### Résultats expérimentaux
@@ -159,6 +180,15 @@ La [validation du 23 décembre 2026](https://github.com/MechroukNadia/NetDevOps-
 Le 30 décembre 2026, la [recette Ansible sur GitHub Actions](https://github.com/MechroukNadia/NetDevOps-Lab/actions/runs/52640848172) a validé T04. La prévisualisation a signalé les deux écarts sans modifier les routeurs. Les coûts relus après application étaient de 20 sur R1 et de 30 sur R2. Le second passage a donné `changed=0`, `unreachable=0` et `failed=0`. La comparaison des configurations FRR a confirmé l’absence de changement.
 
 Après le déploiement, la métrique OSPF de la route vers le réseau serveur était de 30 sur R1. Celle des deux routes vers les VLAN utilisateurs était de 40 sur R2. Ces métriques incluent le coût du réseau de destination. Les voisins sont restés en état `Full` lors des contrôles. PC1 a reçu le contenu attendu avec le code HTTP 200 et le refus de PC2 a fait passer le compteur `guest_http` de 2 à 3. Les contrôles SSH ont également réussi.
+
+Le 30 décembre 2026, le [test de restauration sur les six conteneurs](https://github.com/MechroukNadia/NetDevOps-Lab/actions/runs/52857070682) a mis en évidence l’effet du coût de transit sur la route vers WEB1.
+
+| Mesure sur R1 | Avant | Pendant | Après restauration |
+| --- | ---: | ---: | ---: |
+| Coût OSPF de l’interface `eth2` | 20 | 30 | 20 |
+| Métrique de la route vers `10.42.30.0/24` | 30 | 40 | 30 |
+
+Les deux configurations FRR finales étaient identiques aux copies sauvegardées. Les trois routes attendues étaient installées. PC1 a reçu la page de WEB1 avec le code HTTP 200. La requête de PC2 a fait passer le compteur de refus de 3 à 4. Les contrôles des accès SSH ont réussi sur les deux routeurs.
 
 ## Documentation
 
