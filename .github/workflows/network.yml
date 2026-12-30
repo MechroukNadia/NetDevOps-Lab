@@ -70,6 +70,15 @@ jobs:
       - name: Contrôler OSPF, HTTP, le filtrage et SSH après Ansible
         run: bash tools/check_lab.sh
 
+      - name: Sauvegarder FRR et restaurer le coût OSPF depuis le disque
+        run: |
+          git check-ignore -q backups/test/r1.conf
+          .venv/bin/python tools/check_restore.py
+          test -z "$(git ls-files -- backups)"
+
+      - name: Vérifier les routes, les accès HTTP et SSH après restauration
+        run: bash tools/check_lab.sh
+
       - name: Diagnostiquer un échec des routeurs
         if: failure()
         run: |
