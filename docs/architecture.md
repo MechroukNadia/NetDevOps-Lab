@@ -84,6 +84,16 @@ Le mode `--check` lit la configuration active et présente les écarts. En mode 
 
 Le [test T04](../tools/check_ansible.sh) compare les sorties complètes de `show running-config` avant et après la prévisualisation, puis entre les deux applications. Cette seconde comparaison complète le compteur de changements déclaré par Ansible. Les copies temporaires sont supprimées en fin de test. Les deux écritures sont successives et le playbook ne réalise pas de retour arrière automatique si la seconde échoue.
 
+## Sauvegarde et vérification de la restauration
+
+Sur l’hôte du laboratoire, [backup.py](../tools/backup.py) lit la sortie de `show running-config` sur chacun des deux routeurs. Chaque capture crée un sous-répertoire privé en mode `0700` et trois fichiers en mode `0600`. Les fichiers `r1.conf` et `r2.conf` contiennent les configurations FRR actives. Le fichier `manifest.json` contient leurs empreintes SHA-256. La relecture vérifie les deux fichiers avant toute restauration. Ces empreintes permettent de détecter une altération accidentelle. Leur conservation dans le même dossier suppose un hôte de confiance.
+
+Le [résumé JSON](exemple-sauvegarde.json) est construit à partir de champs prédéfinis. Il exclut les descriptions libres et les autres lignes de configuration. Les copies complètes restent locales. Dans GitHub Actions, elles disparaissent avec la machine temporaire.
+
+La restauration extrait un seul coût entier compris entre 1 et 65535 sur l’interface point à point prévue. Elle refuse une valeur absente ou ambiguë. La commande `restore` sélectionne le routeur, applique uniquement ce coût si nécessaire et le relit. Le script ne rejoue aucune commande provenant des fichiers sauvegardés.
+
+Le [test de restauration](../tools/check_restore.py) observe sur R1 la route OSPF vers `10.42.30.0/24` via `10.42.0.2`. Il attend au maximum 45 secondes à chaque changement de métrique. Si la vérification intermédiaire échoue, le bloc `finally` tente de rétablir le coût initial. Si une troisième valeur apparaît pendant l’essai, le test s’arrête pour préserver cette modification concurrente. La comparaison finale porte sur les deux sorties FRR complètes. R2 sert de témoin.
+
 ## Sécurité dès le premier démarrage
 
 - Le compte `observer` reçoit une clé publique temporaire pendant le test. La clé privée reste dans un répertoire temporaire de l’hôte. Le serveur ignore les clés personnelles éventuellement installées par Containerlab dans les répertoires utilisateurs. Aucun port de routeur n’est publié sur l’hôte.

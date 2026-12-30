@@ -1,0 +1,10 @@
+{
+  "r1": {
+    "interface": "eth2",
+    "ospf_cost": 20
+  },
+  "r2": {
+    "interface": "eth1",
+    "ospf_cost": 30
+  }
+}
