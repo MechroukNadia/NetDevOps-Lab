@@ -2,6 +2,8 @@ name: Validation du réseau et de l’intranet
 
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [master]
   push:
     branches: [master]
     paths:
@@ -14,26 +16,41 @@ permissions:
   contents: read
 
 jobs:
-  integration:
+  validation:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
 
-      - name: Vérifier le plan IPv4 et Docker
-        run: |
-          python3 tools/check_plan.py
-          bash -n tools/check_lab.sh
-          docker version
-
-      - name: Vérifier le playbook Ansible et exécuter les tests Python
+      - name: Préparer les dépendances Python
         run: |
           python3 -m venv .venv
           .venv/bin/python -m pip install -r tools/requirements.txt
-          .venv/bin/ansible-playbook -i localhost, --syntax-check tools/transit.yml
-          .venv/bin/python -m unittest discover -s tools -v
+
+      - name: Valider les fichiers et exécuter les tests hors ligne
+        run: |
+          source .venv/bin/activate
+          bash tools/check_ci.sh
+
+  integration:
+    needs: validation
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Préparer les dépendances Python
+        run: |
+          python3 -m venv .venv
+          .venv/bin/python -m pip install -r tools/requirements.txt
+
+      - name: Vérifier le moteur Docker
+        run: docker version
 
       - name: Installer Containerlab 0.83.0
         run: |
