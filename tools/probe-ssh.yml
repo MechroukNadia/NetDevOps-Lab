@@ -1,0 +1,9 @@
+modules:
+  ssh_banner:
+    prober: tcp
+    timeout: 3s
+    tcp:
+      preferred_ip_protocol: ip4
+      ip_protocol_fallback: false
+      query_response:
+        - expect: "^SSH-2[.]0-"

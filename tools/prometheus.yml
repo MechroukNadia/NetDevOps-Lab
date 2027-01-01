@@ -1,0 +1,46 @@
+global:
+  scrape_interval: 5s
+  scrape_timeout: 4s
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["127.0.0.1:9090"]
+
+  - job_name: intranet_http
+    metrics_path: /probe
+    params:
+      module: [intranet]
+    static_configs:
+      - targets: ["http://10.42.30.10/"]
+        labels:
+          source: pc1
+          device: web1
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: "172.28.42.21:9115"
+
+  - job_name: gestion_ssh
+    metrics_path: /probe
+    params:
+      module: [ssh_banner]
+    static_configs:
+      - targets: ["172.28.42.11:22"]
+        labels:
+          source: host
+          device: r1
+      - targets: ["172.28.42.12:22"]
+        labels:
+          source: host
+          device: r2
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: "127.0.0.1:9116"
