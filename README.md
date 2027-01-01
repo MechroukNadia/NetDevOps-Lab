@@ -33,9 +33,29 @@ GitHub Actions déploie une maquette temporaire et vérifie le routage, les règ
 | Modification réversible | Les deux interfaces de transit retrouvent leur configuration initiale après un essai normal et après une exception simulée. |
 | Idempotence du déploiement | Une seconde exécution d’Ansible avec les mêmes paramètres ne modifie aucune configuration. |
 | Restauration du coût OSPF | La métrique de la route vers WEB1 varie pendant l’essai puis revient à sa valeur initiale. Les configurations de R1 et R2 correspondent aux copies locales. |
+| Contrôle préalable | Une copie du plan contenant une adresse en double est rejetée. La version corrigée passe. |
+| Supervision | La collecte distingue l’accès HTTP depuis PC1 et les deux connexions TCP de gestion. |
 | Interruption et reprise du service | Les horodatages de la coupure, de l’alerte, de la restauration de la liaison et de la première réponse HTTP réussie permettent de calculer les délais de détection et de reprise. |
 
-Pour le dernier test, Blackbox Exporter émettra des requêtes HTTP depuis le réseau des salariés. Prometheus collectera les mesures par un réseau de gestion indépendant de la liaison intersite. La sonde restera ainsi accessible pendant la panne. Grafana présentera l’évolution de la disponibilité du service et Alertmanager transmettra les alertes.
+Blackbox Exporter émet des requêtes HTTP depuis le réseau des salariés et contrôle séparément le service SSH des routeurs. Prometheus collecte les mesures par le réseau de gestion. La simulation d’une coupure, la visualisation avec Grafana et la transmission d’alertes avec Alertmanager sont prévues à l’étape 9.
+
+## Validation avant déploiement
+
+Le [workflow GitHub Actions](.github/workflows/network.yml) sépare les vérifications en deux tâches. La première, `validation`, compare le plan IPv4 à la topologie, contrôle le YAML et les rendus Jinja2, vérifie la syntaxe des scripts et du playbook Ansible et exécute les tests Python. Elle peut être reproduite sans démarrer Docker. Depuis la racine du dépôt, avec Python 3.12, exécuter les commandes suivantes.
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r tools/requirements.txt
+bash tools/check_ci.sh
+deactivate
+```
+
+Le [test T05](tools/test_preflight.py) donne à PC1 l’adresse de sa passerelle dans une copie temporaire. Le test exige le rejet de cette copie pour doublon, puis l’acceptation du plan corrigé. Une erreur sur le plan de référence bloque le déploiement.
+
+La seconde tâche, `integration`, ne commence qu’après la réussite de la première sur `master`. Elle crée une maquette sur une machine Ubuntu temporaire. Les demandes de fusion vers `master` exécutent uniquement la validation préalable. Aucune connexion au poste personnel n’est nécessaire.
+
+Pour appliquer une révision localement, vérifier son identifiant et l’état du dépôt avec `git rev-parse HEAD` et `git status --short`. Comparer la révision au commit testé dans GitHub Actions. Après validation locale, suivre les sections de déploiement, de prévisualisation Ansible et de contrôle réseau ci-dessous.
 
 ## Contrôle du plan IPv4
 
@@ -159,7 +179,34 @@ Le [scénario de restauration](tools/check_restore.py) crée sa propre sauvegard
 
 Pour rétablir séparément le coût de R1 à partir du premier dossier, utiliser `python3 tools/backup.py restore "$dossier" r1`, puis `bash tools/check_lab.sh`. La commande accepte aussi `r2`. La restauration porte uniquement sur le coût explicite de l’interface de transit. Les autres paramètres FRR et les règles nftables restent inchangés.
 
-Pour arrêter et retirer les conteneurs de la maquette après les essais, exécuter `sudo containerlab destroy -t netdevops.clab.yml`.
+### Supervision avec Prometheus et Blackbox Exporter
+
+Sur l’hôte Linux du laboratoire, Docker Compose doit être disponible et PC1 doit déjà fonctionner. Vérifier la configuration et démarrer les [trois services de supervision](tools/compose.yml) après les essais réseau.
+
+```bash
+docker compose -f tools/compose.yml config --quiet
+docker compose -f tools/compose.yml up -d
+docker compose -f tools/compose.yml ps
+python3 tools/check_monitoring.py
+```
+
+[Prometheus](http://127.0.0.1:9090/) est accessible depuis l’hôte. La [sonde HTTP](tools/probe-http.yml) emprunte le réseau de PC1 pour consulter WEB1. La [sonde TCP](tools/probe-ssh.yml) part de l’hôte pour lire la bannière SSH de chaque routeur sur le réseau de gestion. La collecte est configurée toutes les cinq secondes dans [prometheus.yml](tools/prometheus.yml).
+
+| Requête PromQL | Observation attendue |
+| --- | --- |
+| `up` | Quatre cibles collectées, toutes à 1. |
+| `probe_success{job="intranet_http"}` | Une série à 1 pour la page de WEB1 depuis PC1. |
+| `probe_http_status_code{job="intranet_http"}` | Le serveur répond avec le code 200. |
+| `probe_success{job="gestion_ssh"}` | Deux séries à 1, une par routeur. |
+
+Le [test de collecte](tools/check_monitoring.py) exige deux mesures récentes par série. Si une sonde répond mais que le service échoue, `up` peut rester à 1 tandis que `probe_success` passe à 0. Consulter `docker compose -f tools/compose.yml logs --tail 40` pour identifier le service concerné.
+
+Arrêter la supervision avant de détruire la maquette, car la sonde HTTP partage le réseau de PC1. La commande locale conserve le volume des métriques.
+
+```bash
+docker compose -f tools/compose.yml down
+sudo containerlab destroy -t netdevops.clab.yml
+```
 
 ### Résultats expérimentaux
 
@@ -189,6 +236,10 @@ Le 30 décembre 2026, le [test de restauration sur les six conteneurs](https://g
 | Métrique de la route vers `10.42.30.0/24` | 30 | 40 | 30 |
 
 Les deux configurations FRR finales étaient identiques aux copies sauvegardées. Les trois routes attendues étaient installées. PC1 a reçu la page de WEB1 avec le code HTTP 200. La requête de PC2 a fait passer le compteur de refus de 3 à 4. Les contrôles des accès SSH ont réussi sur les deux routeurs.
+
+Le 1er janvier 2027, [la validation du pipeline](https://github.com/MechroukNadia/NetDevOps-Lab/actions/runs/53175211889) a confirmé le rejet de la copie du plan contenant un doublon sur PC1. Le plan corrigé a été accepté. Les 21 tests de cette révision ont réussi avant le démarrage de la tâche d’intégration.
+
+Le même jour, [le test de supervision](https://github.com/MechroukNadia/NetDevOps-Lab/actions/runs/53175784855) a validé 26 tests Python et deux mesures récentes pour chacune des huit séries. La sonde de PC1 a reçu le code 200 et le contenu attendu de WEB1. Les deux routeurs ont présenté leur bannière SSH. Pour la page absente, la sonde a renvoyé `probe_http_status_code 404` et `probe_success 0`. Le journal de WEB1 a confirmé l’adresse source `10.42.10.10`. Le dernier contrôle réseau a confirmé le service pour PC1 et le refus pour PC2.
 
 ## Documentation
 
