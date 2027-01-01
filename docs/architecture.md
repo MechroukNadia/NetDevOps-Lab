@@ -43,7 +43,7 @@ flowchart TD
 | Linux | Le pont de SW1 filtre les VLAN. R1 termine la liaison 802.1Q. Les deux routeurs appliquent une politique de refus par défaut sur les entrées et les transferts. | Contrôler les deux passerelles, la réponse HTTP de WEB1 et les compteurs de refus. |
 | SSH et automatisation | Le compte `observer` est limité à `show ip ospf neighbor`. Le compte `automation` utilise une [commande imposée](../tools/automation-cli.sh) qui limite les écritures à une description temporaire sur le transit. | Vérifier les clés d’hôte, les refus depuis les postes et la commande réellement exécutée depuis la gestion. |
 | Ansible et Jinja2 | Le [playbook](../tools/transit.yml) s’exécute sur `localhost`. Il rend un fragment FRR par routeur et appelle `vtysh` par la console Docker. | Contrôler les coûts actifs et comparer les configurations complètes après deux exécutions. |
-| Supervision | Blackbox Exporter teste HTTP depuis le réseau de PC1. Une sonde TCP distincte teste le service SSH des routeurs sur le réseau de gestion. Prometheus collecte les mesures. Grafana les affiche. Alertmanager groupe et transmet les alertes. | Interrompre le transit. La sonde doit rester joignable et le contrôle HTTP doit échouer. Un test SSH ne valide pas OSPF. |
+| Supervision | Blackbox Exporter teste HTTP depuis le réseau de PC1. Une sonde TCP distincte teste le service SSH des routeurs sur le réseau de gestion. Prometheus collecte les mesures. Les tableaux de bord Grafana et la transmission des alertes sont prévus à l’étape 9. | Interrompre le transit. La sonde doit rester joignable et le contrôle HTTP doit échouer. Un test SSH ne valide pas OSPF. |
 | Extension SNMP | FRR peut communiquer avec un agent via AgentX. Il faut un agent SNMP et un collecteur tel que snmp_exporter. Cette extension servira aux compteurs d’interfaces. | Comparer les compteurs avec les statistiques locales. Évaluer SNMPv3 avant déploiement. |
 
 ## Du code à la mesure
@@ -57,11 +57,42 @@ flowchart TD
     Check["Python et Netmiko"] -->|"SSH · lecture et essai réversible"| Lab
     Probe["Sonde depuis PC1"] -->|"HTTP par le transit"| Lab
     Prom["Prometheus"] -->|"Lit les mesures"| Probe
-    Prom -->|"Règle déclenchée"| AM["Alertmanager"]
-    Grafana["Grafana"] -->|"Requêtes"| Prom
+    Prom -.->|"Étape 9"| AM["Alertmanager"]
+    Grafana["Grafana"] -.->|"Étape 9"| Prom
 ```
 
 Le transfert entre GitHub et la machine est initié par la personne qui déploie. Le statut de la CI ne lance aucune commande sur le PC. Vérifier l’identifiant du commit, les différences et la sauvegarde. Tester un changement réduit avant de généraliser. Si le test échoue, restaurer l’état précédent depuis la gestion locale, tester les deux flux et conserver la chronologie de l’incident.
+
+## Contrôles avant déploiement
+
+La tâche `validation` exécute [check_ci.sh](../tools/check_ci.sh) sur un environnement Python isolé. Le [contrôle préalable](../tools/preflight.py) compare le plan IPv4 à la topologie, vérifie le câblage, les clés YAML et les coûts OSPF, puis rend le modèle Jinja2 avec les variables de chaque routeur. Le résultat doit contenir exactement les trois lignes FRR attendues. La compilation Python, les vérifications de syntaxe des scripts shell et du playbook Ansible et les tests unitaires complètent cette étape.
+
+La tâche `integration` dépend du succès de `validation`. Elle s’exécute sur une nouvelle machine GitHub Actions pour les modifications techniques sur `master` ou un lancement manuel sur cette branche. Une demande de fusion vers `master` exécute uniquement les contrôles préalables. Le [test T05](../tools/test_preflight.py) lance le même validateur sur une copie où PC1 possède l’adresse de sa passerelle. Il attend un refus pour doublon, rétablit la copie et vérifie son acceptation. Le fichier du dépôt reste intact.
+
+## Collecte HTTP et TCP
+
+Le [projet Compose](../tools/compose.yml) ajoute trois services à la maquette Linux. Les mesures suivent deux chemins distincts.
+
+```mermaid
+flowchart TD
+    Prom["Prometheus · hôte Linux"] -->|"Réseau de gestion"| HTTP["Sonde HTTP · réseau de PC1"]
+    Prom -->|"Boucle locale"| TCP["Sonde TCP · réseau de l’hôte"]
+    HTTP -->|"VLAN 10 et transit OSPF"| Web["WEB1 · port 80"]
+    TCP -->|"Gestion"| R1["R1 · port 22"]
+    TCP -->|"Gestion"| R2["R2 · port 22"]
+```
+
+La [sonde HTTP](../tools/probe-http.yml) partage l’espace réseau de PC1. Elle reçoit les demandes de mesure sur `172.28.42.21:9115` et joint WEB1 par `eth1`. Une réponse valide doit avoir le code 200 et contenir `NetDevOps-WEB1`. Une requête distincte vers une page absente permet de vérifier que la sonde signale un échec et que WEB1 voit bien l’adresse source de PC1.
+
+La [sonde TCP](../tools/probe-ssh.yml) partage le réseau de l’hôte et écoute sur `127.0.0.1:9116`. Elle ouvre une connexion vers le port 22 de chaque routeur et attend la bannière SSH sans s’authentifier. Les tests de clés et de restrictions de commandes restent assurés par [check_access.sh](../tools/check_access.sh).
+
+[Prometheus](../tools/prometheus.yml) écoute sur `127.0.0.1:9090` et collecte les mesures toutes les cinq secondes. Le [contrôle de collecte](../tools/check_monitoring.py) exige deux échantillons distincts, postérieurs au lancement du test et âgés de quinze secondes au plus. Les huit séries comprennent quatre états de collecte, trois résultats de sonde et un code HTTP. Le délai maximal de démarrage prévu est de 90 secondes.
+
+| Indicateur | Interprétation |
+| --- | --- |
+| `up = 0` | Prometheus ne parvient pas à collecter les métriques de la cible. |
+| `up = 1` et `probe_success = 0` | La sonde répond mais le service contrôlé échoue au test. |
+| `up = 1` et `probe_success = 1` | La collecte et la vérification du service réussissent. |
 
 ## Modification réversible du transit
 
