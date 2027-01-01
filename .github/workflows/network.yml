@@ -49,8 +49,20 @@ jobs:
           python3 -m venv .venv
           .venv/bin/python -m pip install -r tools/requirements.txt
 
-      - name: Vérifier le moteur Docker
-        run: docker version
+      - name: Vérifier Docker et les configurations de supervision
+        run: |
+          docker version
+          docker compose version
+          docker compose -f tools/compose.yml config --quiet
+          monitoring_image() {
+            .venv/bin/python -c 'import sys, yaml; print(yaml.safe_load(open("tools/compose.yml"))["services"][sys.argv[1]]["image"])' "$1"
+          }
+          docker run --rm --network none --entrypoint /bin/promtool \
+            -v "$PWD/tools/prometheus.yml:/config.yml:ro" "$(monitoring_image prometheus)" check config /config.yml
+          for probe in probe-http probe-ssh; do
+            docker run --rm --network none -v "$PWD/tools/$probe.yml:/config.yml:ro" \
+              "$(monitoring_image "$probe")" --config.file=/config.yml --config.check
+          done
 
       - name: Installer Containerlab 0.83.0
         run: |
@@ -96,6 +108,28 @@ jobs:
       - name: Vérifier les routes, les accès HTTP et SSH après restauration
         run: bash tools/check_lab.sh
 
+      - name: Démarrer les sondes et Prometheus sur la maquette
+        id: supervision
+        run: |
+          docker compose -f tools/compose.yml up -d
+          docker compose -f tools/compose.yml ps
+          python3 tools/check_monitoring.py
+
+      - name: Vérifier que la sonde de PC1 détecte une page absente
+        run: |
+          curl --noproxy '*' -fsS --max-time 8 -G http://172.28.42.21:9115/probe \
+            --data-urlencode module=intranet \
+            --data-urlencode target=http://10.42.30.10/netdevops-test-404 > "$RUNNER_TEMP/probe.txt"
+          grep -Fx 'probe_http_status_code 404' "$RUNNER_TEMP/probe.txt"
+          grep -Fx 'probe_success 0' "$RUNNER_TEMP/probe.txt"
+          docker logs clab-netdevops-web1 2>&1 | grep -E '^10[.]42[.]10[.]10 .*GET /netdevops-test-404 .* 404 '
+          echo 'Sonde HTTP OK : page absente détectée depuis le VLAN 10'
+          bash tools/check_lab.sh
+
+      - name: Lire les journaux de supervision en cas d’échec
+        if: failure() && steps.supervision.outcome != 'skipped'
+        run: docker compose -f tools/compose.yml logs --tail 40
+
       - name: Diagnostiquer un échec des routeurs
         if: failure()
         run: |
@@ -112,6 +146,10 @@ jobs:
             docker exec "clab-netdevops-$router" ip addr show
             docker exec "clab-netdevops-$router" vtysh -c 'show ip ospf neighbor' -c 'show ip route'
           done
+
+      - name: Arrêter la supervision avant de retirer PC1
+        if: always() && (steps.supervision.outcome == 'success' || steps.supervision.outcome == 'failure' || steps.supervision.outcome == 'cancelled')
+        run: docker compose -f tools/compose.yml down -v
 
       - name: Retirer la maquette de test
         if: always() && steps.lab.outcome != 'skipped'
